@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Internal manual map test (0.6.3))
+ * Internal manual map test (0.7.0)
  *
  * Focus on two things.:
  *  1) Each chapter anchor must be present in a packaged src/ui/manual.html;
@@ -38,8 +38,8 @@ test('The anchors for each theme are in the package HTML', () => {
   }
 });
 
-test('The body of the manual contains 0.6.3 version numbers and sound sections', () => {
-  assert(html.includes('v0.6.3'), 'The manual should be marked v. 6.3');
+test('The body of the manual contains 0.7.0 version numbers and sound sections', () => {
+  assert(html.includes('v0.7.0'), 'The manual should be marked v0.7.0');
   assert(html.includes('No sound or low volume'), 'The manual should have voice-disorder sections.');
   assert(html.includes('User manual and automatic troubleshooting'), 'The manual should describe the automatic curriculum');
 });

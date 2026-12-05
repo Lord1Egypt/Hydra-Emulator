@@ -13,4 +13,4 @@ For a local test package, use `npm run build:msix -- --allow-placeholder`. A sig
 
 For Microsoft Store submission, copy the package identity and publisher from the Hydra Emulator product in Partner Center. Supply those values through `HYDRA_MSIX_IDENTITY` and `HYDRA_MSIX_PUBLISHER`, then run `npm run build:msix`. You can override the publisher display name with `HYDRA_MSIX_PUBLISHER_DISPLAY`.
 
-The script writes packages to `dist/store/`, for example `Hydra Emulator_0.6.3.0_x64.msix` for version 0.6.3. It stages the app, runtime, manifest, and Store artwork. See [Store submission](store-upload-walkthrough.md) for the next steps.
+The script writes packages to `dist/store/`, for example `Hydra Emulator_0.7.0.0_x64.msix` for version 0.7.0. It stages the app, runtime, manifest, and Store artwork. See [Store submission](store-upload-walkthrough.md) for the next steps.

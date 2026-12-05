@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('hydra', {
   runtimeProbe: () => invoke('runtime:probe'),
   runtimeStart: () => invoke('runtime:start'),
   runtimeStop: () => invoke('runtime:stop'),
+  setAndroidVersion: (v) => invoke('runtime:setAndroid', v),
   runtimeLog: () => invoke('runtime:log'),
   doctorProfile: () => invoke('doctor:profile'),
   doctorReport: () => invoke('doctor:report'),

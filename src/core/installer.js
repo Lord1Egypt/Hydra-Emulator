@@ -265,7 +265,7 @@ class Installer {
           // It's been cut to the compatible mirrors that have failed: this time it has to be honest, not "retrying."
           const raw2 = (e2 && e2.message) || String(e2 || '');
           const err = new Error(
-            `Hydra switched to the Android 17 compatible image, but ${meta.label} still failed to install: ${raw2}. `
+            `Hydra switched to the compatible Google Play image, but ${meta.label} still failed to install: ${raw2}. `
             + 'For help, export a diagnostic report under Settings → Diagnostics & Fixes.',
           );
           err.code = e2 && e2.code ? e2.code : 'NO_MATCHING_ABIS';

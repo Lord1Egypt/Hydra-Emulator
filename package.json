@@ -1,7 +1,7 @@
 {
   "name": "hydra-emulator",
   "productName": "Hydra Emulator",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "Run Android apps in dedicated windows with APK installation and Windows desktop shortcuts",
   "main": "src/main.js",
   "license": "MIT",

@@ -2028,6 +2028,21 @@ function registerIpc() {
     const r = await runtime.ensure({ onLog: (m) => send('runtime:log', m) });
     return r.ok ? { ok: true, engine: r.engine } : { ok: false, error: r.error, needsSetup: r.needsSetup };
   });
+  // Switch Android version (14 / 17): each has its own image and AVD. Stops Android, then
+  // downloads the selected image if it is missing. Apps reinstall from their APK backup on first launch.
+  ipcMain.handle('runtime:setAndroid', async (_e, version) => {
+    const v = String(version);
+    if (!require('./core/provision').ANDROID_IMAGES[v]) throw new Error(`Unsupported Android version ${v}`);
+    if (store.getSettings().runtime.androidVersion === v) return { ok: true, unchanged: true };
+    await runtime.stop().catch((e) => appLog(`stop before Android switch: ${e.message}`));
+    store.saveSettings({ runtime: { androidVersion: v } });
+    runtime.resetAndroidState();
+    appLog(`Android version set to ${v}`);
+    const env = await runtime.provisioner.checkEnv();
+    if (!env.sysimg.ok) autoDeploy({ force: true }).catch((e) => appLog(`deploy after Android switch: ${e.message}`));
+    return { ok: true, downloading: !env.sysimg.ok };
+  });
+
   ipcMain.handle('runtime:stop', async () => {
     await runtime.stop();
     return { ok: true };

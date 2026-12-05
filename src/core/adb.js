@@ -94,7 +94,7 @@ function friendlyLaunchError(raw, pkg) {
   const t = String(raw || '');
   if (/DoBadTrampoline|libndk_translation|houdini|SIGABRT.*arm/i.test(t)) {
     return `${pkg || 'the app'} crashed after launch: the ARM translation layer is incompatible with this app's signal handling. `
-      + 'Hydra Emulator will switch to the Android 17 compatible image and retry.';
+      + 'Hydra Emulator will switch to the Google Play compatible image and retry.';
   }
   if (/UnsatisfiedLinkError|dlopen failed|couldn't find "lib|\.so.*not found/i.test(t)) {
     return `${pkg || 'the app'} crashed after launch: missing native device library (the app may only ship an ARM build). `

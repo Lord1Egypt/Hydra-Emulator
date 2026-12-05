@@ -1,6 +1,6 @@
 # Hydra Emulator User Manual
 
-> Hydra Emulator v0.6.3 · Windows 10 and 11 (x64)
+> Hydra Emulator v0.7.0 · Windows 10 and 11 (x64)
 
 Hydra Emulator installs Android apps from APK files and opens them from Windows shortcuts. This manual covers initial setup, everyday use, and troubleshooting.
 
@@ -17,7 +17,7 @@ Each shortcut uses the icon extracted from its APK. Hydra starts the Android run
 
 | Build | Runtime |
 |---|---|
-| Light portable ZIP | Downloads the runtime and the Android 17 image from Google during initial setup. |
+| Light portable ZIP | Downloads the runtime and the selected Android image (17 by default, or 14) from Google during initial setup. |
 | Full portable ZIP | Includes the runtime and system image. Extract the archive before launching. |
 | Windows installer | Installs the full runtime and adds a Windows uninstall entry. |
 | MSIX | Packages the runtime and uses the configured Store or deployment channel for updates. |
@@ -70,7 +70,7 @@ Open **Settings → Updates & About → Check for Updates**. Portable builds can
 
 ### 4.1 Android image and app data
 
-Hydra's built-in runtime uses the Android 17 Google Play x86-64 system image, rooted with KernelSU unless you turn root off in Settings. The image contains Android itself. Installed packages, user data, and Quick Boot snapshots reside in the virtual device directory. A damaged image or an incompatible data partition can prevent startup.
+Hydra's built-in runtime uses the Android 17 Google Play x86-64 system image by default, or Android 14 if you choose it under Settings → Android Version. Each version keeps its own Android data. Both are rooted with KernelSU unless you turn KernelSU Root off. The image contains Android itself. Installed packages, user data, and Quick Boot snapshots reside in the virtual device directory. A damaged image or an incompatible data partition can prevent startup.
 
 ### 4.2 Hardware acceleration
 

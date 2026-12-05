@@ -121,8 +121,10 @@ const DEFAULT_SETTINGS = {
     // If you can’t get it back automatically, you can download the dl.google.com groupware. You can replace it with a self-made mirror address.
     // Off: Google's Android images are not republished by Hydra, so the runtime comes from dl.google.com.
     preferGithubRuntime: false,
-    // KernelSU root (Android 17 ramdisk patch + KernelSU manager app).
+    // KernelSU root (ramdisk patch + KernelSU manager app), Android 14 and 17.
     kernelsu: true,
+    // Android version: '17' (Android 17, API 37) or '14' (Android 14, API 34). Each has its own AVD.
+    androidVersion: '17',
     runtimePackUrl: '',
     // GitHub Accelerator Prefix (optional). GitHub Releases, a direct link within the country, is often only a few dozen kB/s,
     // Fill in https://ghfast.top/ The mirror prefix can turn down requests.

@@ -87,9 +87,21 @@ function absUrl(u, base = REPO_BASE) {
  * Now unified to Android 17 Google Play x86_64:x86 application, ARM application, GMS can run,
  * Only one read-only base layer (container sharing) is stored on the full machine, which can be downloaded once as necessary.
  */
-// Android 17 (API 37). `pkg` is the SDK package revision name; the local folder stays android-37.
-const PLAY_SYSIMG = { api: '37', pkg: '37.0', tag: 'google_apis_playstore', abi: 'x86_64' };
-const DEFAULT_SYSIMG = PLAY_SYSIMG;
+// Android versions Hydra can run, all Google Play x86_64 with ARM translation. `pkg` is the SDK
+// package name (android-<pkg>); the local folder is android-<api>. Each version keeps its own AVD.
+const ANDROID_IMAGES = {
+  17: { api: '37', pkg: '37.0', tag: 'google_apis_playstore', abi: 'x86_64', avdSuffix: '-a17',
+    fallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-37.0_r08.zip', label: 'Android 17', approx: '2.2 GB' },
+  14: { api: '34', pkg: '34', tag: 'google_apis_playstore', abi: 'x86_64', avdSuffix: '',
+    fallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-34_r14.zip', label: 'Android 14', approx: '1.5 GB' },
+};
+const DEFAULT_ANDROID = '17';
+function androidVersion() {
+  const v = String(store.getSettings().runtime.androidVersion || DEFAULT_ANDROID);
+  return ANDROID_IMAGES[v] ? v : DEFAULT_ANDROID;
+}
+/** The image spec of the selected Android version (read on every use: the setting can change at run time). */
+const sysimgSpec = () => ANDROID_IMAGES[androidVersion()];
 
 const MIN_SIZE = {
   adb: 5 * 1024 * 1024,
@@ -233,9 +245,10 @@ class Provisioner {
 
   paths() {
     const root = this.root;
-    const sysTag = DEFAULT_SYSIMG.tag;
-    const sysApi = DEFAULT_SYSIMG.api;
-    const sysAbi = DEFAULT_SYSIMG.abi;
+    const spec = sysimgSpec();
+    const sysTag = spec.tag;
+    const sysApi = spec.api;
+    const sysAbi = spec.abi;
     // Can you write a directory while running?
     // Store (MSIX) version puts emulator / platform-tools / system-images directly in the installation package
     // (C):\Program Files\WindowsApps\...), The directory is read-only.:
@@ -299,14 +312,14 @@ class Provisioner {
       emulatorExe: path.join(root, 'emulator', 'emulator.exe'),
       sysImgRoot: sysRoot,
       sysImgDir: path.join(sysRoot, `android-${sysApi}`, sysTag, sysAbi),
-      avdHome: insideData ? path.join(root, 'avd') : writable,
+      avdHome: `${insideData ? path.join(root, 'avd') : writable}${spec.avdSuffix}`,
       aehdDir: path.join(rootWritable ? root : path.join(store.DATA_DIR, 'runtime'), 'aehd'),
       imagesDir: path.join(rootWritable ? root : path.join(store.DATA_DIR, 'runtime'), 'images'),
       iso: path.join(root, 'images', 'android-x86.iso'),
       disk: path.join(root, 'images', 'android.qcow2'),
       tmp: path.join(rootWritable ? root : path.join(store.DATA_DIR, 'runtime'), '_tmp'),
       rootWritable,
-      sysTag, sysApi, sysAbi,
+      sysTag, sysApi, sysAbi, androidVersion: androidVersion(),
     };
   }
 
@@ -466,13 +479,13 @@ class Provisioner {
         ok: sysimg.ok || compatReady,
         dir: sysimg.dir,
         size: sysimg.ok ? sysimg.size : (compatReady ? playImage.size : 0),
-        api: sysimg.ok ? sysimg.api : (compatReady ? PLAY_SYSIMG.api : sysimg.api),
+        api: sysimg.ok ? sysimg.api : (compatReady ? sysimgSpec().api : sysimg.api),
         compressed: needsExtract,
         required: false,
         note: sysimg.ok
           ? `Android ${sysimg.api}(${(sysimg.size / 1073741824).toFixed(2)} GB${sysimg.compressed ? ', Inline compressed version of the package, first time starting automatic expansion' : ''})`
           : (compatReady
-            ? `Android ${PLAY_SYSIMG.api}(${playImage.compressed ? 'Inline compressed version of the package, first time starting automatic expansion' : 'ARM compatible mirror'})`
+            ? `${sysimgSpec().label} (${playImage.compressed ? 'Inline compressed version of the package, first time starting automatic expansion' : 'ARM compatible mirror'})`
             : (sysimg.note || 'Not Downloaded')),
       },
       // True = mirror is local (in the package), just one time; upper layer based**Ban**Any Networked Downloads
@@ -756,8 +769,10 @@ class Provisioner {
   async resolveSysimgUrl() {
     const cached = store.getSettings().runtime.sysimgUrl;
     if (cached && cached.trim()) return absUrl(cached, baseOf(SOURCES.sysImgIndexes[0]));
-    if (this._cache.sysimgUrl) return this._cache.sysimgUrl;
-    const want = `system-images;android-${DEFAULT_SYSIMG.pkg};${DEFAULT_SYSIMG.tag};${DEFAULT_SYSIMG.abi}`;
+    const spec = sysimgSpec();
+    const key = `sysimgUrl${spec.api}`;
+    if (this._cache[key]) return this._cache[key];
+    const want = `system-images;android-${spec.pkg};${spec.tag};${spec.abi}`;
     for (const idx of [SOURCES.playImgIndex, ...SOURCES.sysImgIndexes]) {
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -769,14 +784,14 @@ class Provisioner {
           const urls = [...block[0].matchAll(/<url>([^<]+)<\/url>/g)].map((m) => absUrl(m[1], base))
             .filter((u) => /x86_64.*\.zip$/i.test(u));
           if (urls.length) {
-            this._cache.sysimgUrl = urls[urls.length - 1];
-            return this._cache.sysimgUrl;
+            this._cache[key] = urls[urls.length - 1];
+            return this._cache[key];
           }
         }
       } catch (_) { /* Change Index */ }
     }
-    this._cache.sysimgUrl = SOURCES.sysimgFallback;
-    return SOURCES.sysimgFallback;
+    this._cache[key] = spec.fallback;
+    return spec.fallback;
   }
 
   async emulatorVersion() {
@@ -944,7 +959,7 @@ class Provisioner {
     // The mirror was in the bag, but it was “not downloaded,“ and users were forced to download a new set online.
     const preferred = [p.sysImgDir,
       path.join(this.appRoot, 'engine', 'system-images',
-        `android-${DEFAULT_SYSIMG.api}`, DEFAULT_SYSIMG.tag, DEFAULT_SYSIMG.abi)];
+        `android-${sysimgSpec().api}`, sysimgSpec().tag, sysimgSpec().abi)];
     const candidates = [...preferred];
     for (const root of roots) {
       let apis = [];
@@ -965,9 +980,11 @@ class Provisioner {
     for (const dir of candidates) {
       const kernel = path.join(dir, 'kernel-ranchu');
       const m = /system-images[\\/]android-(\d+)[\\/]([^\\/]+)[\\/]([^\\/]+)$/.exec(dir);
-      const api = m ? Number(m[1]) : DEFAULT_SYSIMG.api;
-      const tag = m ? m[2] : DEFAULT_SYSIMG.tag;
-      const abi = m ? m[3] : DEFAULT_SYSIMG.abi;
+      const api = m ? m[1] : sysimgSpec().api;
+      const tag = m ? m[2] : sysimgSpec().tag;
+      const abi = m ? m[3] : sysimgSpec().abi;
+      // Only the selected Android version: another version's image would boot into this version's AVD.
+      if (api !== sysimgSpec().api) continue;
       // Enrolled priority
       const size = fileSize(path.join(dir, 'system.img'));
       if (size > MIN_SIZE.sysimg && fs.existsSync(kernel)) {
@@ -990,7 +1007,7 @@ class Provisioner {
     // There’s a compressor package and use it: it needs to be expanded, but...**There’s no need for mirrors.**, There's no way to trigger a download online.
     if (packed) return packed;
     if (missing) return missing;
-    return { ok: false, dir: p.sysImgDir, size: 0, api: DEFAULT_SYSIMG.api, tag: DEFAULT_SYSIMG.tag, note: 'Not Downloaded' };
+    return { ok: false, dir: p.sysImgDir, size: 0, api: sysimgSpec().api, tag: sysimgSpec().tag, note: 'Not Downloaded' };
   }
 
   /**
@@ -1117,7 +1134,7 @@ class Provisioner {
     return '';
   }
 
-  /** Download the single base image (Android 17 Google Play x86_64) */
+  /** Download the image of the selected Android version (Google Play x86_64) */
   async installSystemImage(onProgress = () => {}) {
     if (this.playImageInfo().ok) return this.playImageInfo();
     return this.installPlayImage(onProgress);
@@ -1126,6 +1143,7 @@ class Provisioner {
   /** ARM compatible mirror (Google Play version) in place */
   playImageInfo() {
     const p = this.paths();
+    const PLAY_SYSIMG = sysimgSpec();
     const rel = `android-${PLAY_SYSIMG.api}/${PLAY_SYSIMG.tag}/${PLAY_SYSIMG.abi}`;
     // Look at both: Expanding the target (writable data catalogue) and the original location in the package.
     // The store/ full version of the installation package is system.img.xxz, which is only started when the first switch is on -- this must be here.
@@ -1155,7 +1173,9 @@ class Provisioner {
 
   /** Parsing Google Play mirror addresses(<url> Relative index file directory) */
   async resolvePlayUrl() {
-    if (this._cache.playUrl) return this._cache.playUrl;
+    const PLAY_SYSIMG = sysimgSpec();
+    const key = `playUrl${PLAY_SYSIMG.api}`;
+    if (this._cache[key]) return this._cache[key];
     try {
       const xml = await this._fetchText(SOURCES.playImgIndex);
       const want = `system-images;android-${PLAY_SYSIMG.pkg};${PLAY_SYSIMG.tag};${PLAY_SYSIMG.abi}`;
@@ -1165,28 +1185,29 @@ class Provisioner {
         const urls = [...block[0].matchAll(/<url>([^<]+)<\/url>/g)].map((m) => absUrl(m[1], base))
           .filter((u) => /x86_64.*\.zip$/i.test(u));
         if (urls.length) {
-          this._cache.playUrl = urls[urls.length - 1];
-          return this._cache.playUrl;
+          this._cache[key] = urls[urls.length - 1];
+          return this._cache[key];
         }
       }
     } catch (_) { /* I’m gonna get you out of here. */ }
-    this._cache.playUrl = SOURCES.playImgFallback;
-    return this._cache.playUrl;
+    this._cache[key] = PLAY_SYSIMG.fallback;
+    return this._cache[key];
   }
 
   /** Download and install ARM compatible mirrors (Google Play version, about 1.5 GB)) */
   async installPlayImage(onProgress = () => {}) {
     const p = this.ensureDirs();
+    const PLAY_SYSIMG = sysimgSpec();
     await this.guardDisk('playimg', p.sysImgRoot);
     const url = await this.resolvePlayUrl();
     const zip = path.join(p.tmp, 'play-sysimg.zip');
-    onProgress({ stage: 'download', message: 'Downloading Android 17 with Google Play (about 2.2 GB)…', percent: 1 });
+    onProgress({ stage: 'download', message: `Downloading ${PLAY_SYSIMG.label} with Google Play (about ${PLAY_SYSIMG.approx})…`, percent: 1 });
     await downloadAnyParallel(this._downloadUrls(url), zip, {
       connections: 8,
       minChunk: 4 * 1024 * 1024,
       onProgress: (pr) => onProgress({
         stage: 'download',
-        message: `Downloading Android 17 ${(pr.got / 1048576).toFixed(0)}MB / ${(pr.total / 1048576).toFixed(0)}MB`
+        message: `Downloading ${PLAY_SYSIMG.label} ${(pr.got / 1048576).toFixed(0)}MB / ${(pr.total / 1048576).toFixed(0)}MB`
           + (pr.speed ? `(${(pr.speed / 1048576).toFixed(1)} MB/s)` : ''),
         percent: Math.round(pr.percent * 0.8),
         canResume: true,
@@ -1196,21 +1217,21 @@ class Provisioner {
 
     const dest = path.join(p.sysImgRoot, `android-${PLAY_SYSIMG.api}`, PLAY_SYSIMG.tag);
     fs.mkdirSync(dest, { recursive: true });
-    onProgress({ stage: 'extract', message: 'Extracting Android 17 (about 4 GB)…', percent: 82 });
+    onProgress({ stage: 'extract', message: `Extracting ${PLAY_SYSIMG.label}…`, percent: 82 });
     await this.extractZip(zip, dest, {
       onEntry: (_n, i, total) => onProgress({
         stage: 'extract',
-        message: `Extracting Android 17 ${i}/${total}`,
+        message: `Extracting ${PLAY_SYSIMG.label} ${i}/${total}`,
         percent: 82 + Math.round((i / Math.max(1, total)) * 15),
       }),
     });
     fs.rmSync(zip, { force: true });
 
     const info = this.playImageInfo();
-    if (!info.ok) throw new Error('Android 17 image failed verification after extraction');
+    if (!info.ok) throw new Error(`${PLAY_SYSIMG.label} image failed verification after extraction`);
     if (store.getSettings().runtime.kernelsu !== false) await this.installKernelSu(onProgress);
     // Old version (API 30) compatible mirrors are no longer in use, successfully installed and cleaned up
-    for (const old of ['android-30', 'android-34']) {
+    for (const old of ['android-30']) {
       const legacy = path.join(p.sysImgRoot, old, 'google_apis_playstore');
       if (fs.existsSync(legacy)) fs.rmSync(legacy, { recursive: true, force: true });
     }
@@ -1249,7 +1270,7 @@ class Provisioner {
    */
   async installKernelSu(onProgress = () => {}) {
     const info = this.playImageInfo();
-    if (!info.ok || info.compressed) throw new Error('Android 17 image is not installed yet');
+    if (!info.ok || info.compressed) throw new Error('The Android image is not installed yet');
     if (ksu.imageIsRooted(info.dir)) return { ok: true, already: true };
     const kmi = ksu.kernelKmi(fs.readFileSync(path.join(info.dir, 'kernel-ranchu')));
     const mod = ksu.KMI_MODULES[kmi];
@@ -1458,4 +1479,5 @@ class Provisioner {
   }
 }
 
-module.exports = { Provisioner, SOURCES, MIN_SIZE, absUrl, baseOf };
+module.exports = {
+  ANDROID_IMAGES, androidVersion, Provisioner, SOURCES, MIN_SIZE, absUrl, baseOf };

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * KernelSU root for the Android 17 emulator image, without a kernel rebuild.
+ * KernelSU root for the Android 14 and 17 emulator images, without a kernel rebuild.
  *
  * Applies the same ramdisk change as KernelSU's `ksud boot-patch` (LKM mode) to the emulator's
  * ramdisk.img: the original /init becomes /init.real, KernelSU's ksuinit becomes /init and loads
@@ -21,6 +21,7 @@ const KSU_FILES = {
   manager: { name: 'KernelSU_v3.3.1_32680-release.apk', sha256: 'b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450' },
 };
 const KMI_MODULES = {
+  'android14-6.1': { name: 'lkm-x86_64-android14-6.1_kernelsu.ko', sha256: '91b23e528280ad891a96d455bb323b63ef51c181dc2b62d153c262e4577af78d' },
   'android16-6.12': { name: 'lkm-x86_64-android16-6.12_kernelsu.ko', sha256: '12b1efd6a6a71d9f40ddd1f40589905d95658b79206b40145409395d3778962d' },
   'android17-6.18': { name: 'lkm-x86_64-android17-6.18_kernelsu.ko', sha256: '4d7146935cc43ba52eab2dd7626ce032f7fb5f78aad1dec84020e9ae33db3627' },
 };

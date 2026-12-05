@@ -596,7 +596,7 @@
         <div class="field">
           <label>Engine Backend</label>
           <div class="row">
-            <input id="setEngineLabel" type="text" readonly value="Hydra Standalone Runtime (QEMU + Android 17, Isolated Container)" />
+            <input id="setEngineLabel" type="text" readonly value="Hydra Standalone Runtime (QEMU + Android 14 / 17, Isolated Container)" />
           </div>
           <span class="sub">Runs an independent, self-contained Android runtime environment with zero dependency on third-party emulators.</span>
         </div>
@@ -629,17 +629,25 @@
           <label>Idle Sleep Reclaim (Minutes, 0 = Disabled)</label>
           <input id="setIdle" type="number" min="0" step="1" />
         </div>
+        <div class="field">
+          <label for="setAndroidVersion">Android Version</label>
+          <select id="setAndroidVersion">
+            <option value="17">Android 17 (Google Play, newest)</option>
+            <option value="14">Android 14 (Google Play, lighter)</option>
+          </select>
+          <span class="sub">Each version has its own Android data. Switching stops Android and downloads the image if it is missing; your apps reinstall when you open them.</span>
+        </div>
         <div class="field switch-field">
           <div>
             <label>KernelSU Root</label>
-            <span class="sub">Root Android 17 with KernelSU and install the KernelSU manager app. Applies on the next start of Android.</span>
+            <span class="sub">Root Android with KernelSU and install the KernelSU manager app. Applies on the next start of Android.</span>
           </div>
           <input type="checkbox" id="setKernelSu" class="switch" />
         </div>
         <div class="field switch-field">
           <div>
             <label>Universal Compatibility Image</label>
-            <span class="sub">Android 17 with Google Play, running x86_64 apps natively and ARM apps through translation.</span>
+            <span class="sub">Google Play image running x86_64 apps natively and ARM apps through translation.</span>
           </div>
           <input type="checkbox" id="setCompat" class="switch" />
         </div>

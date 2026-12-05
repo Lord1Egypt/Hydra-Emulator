@@ -678,6 +678,13 @@ class Runtime {
     }
   }
 
+  /** Forget per-device state after the Android version changes (another AVD and image). */
+  resetAndroidState() {
+    this._ksuManagerChecked = false;
+    this._freeformReady = false;
+    this._localeCorrection = null;
+  }
+
   /** Install the KernelSU manager app once per boot when root is on and the app is missing. */
   async _ensureKernelSuManager(client) {
     if (this._ksuManagerChecked || this.settings.runtime.kernelsu === false) return;
