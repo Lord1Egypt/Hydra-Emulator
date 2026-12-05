@@ -68,9 +68,10 @@ function analyze(root, { keepAvd = 'hydra.avd', aggressive = false, keepSnapshot
     }
   }
 
-  // 3) Keep only one system image: once the API 34 Play image is in place, the old API 30 image is expired
-  const play34 = path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'system.img');
-  if (exists(play34)) {
+  // 3) The API 30 image is expired once a current Play image (Android 14 or 17) is in place
+  const current = ['android-34', 'android-37']
+    .some((d) => exists(path.join(root, 'system-images', d, 'google_apis_playstore', 'x86_64', 'system.img')));
+  if (current) {
     const legacy = path.join(root, 'system-images', 'android-30');
     if (exists(legacy)) add(legacy, dirSize(legacy), 'Old API 30 image (contains an outdated ARM translation layer)', 'dir');
   }

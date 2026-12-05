@@ -240,7 +240,7 @@ async function refreshStatus() {
       tag.className = 'brand-tag';
     } else if (s.needsSetup === 'sysimg') {
       dot.className = 'dot err';
-      text.textContent = 'Android 14 image is missing. Use Settings → General & Installation to download it.';
+      text.textContent = 'The Android image is missing. Use Settings → General & Installation to download it.';
       tag.textContent = 'Image required';
       tag.className = 'brand-tag';
     } else if (s.needsSetup === 'emulator') {
@@ -512,7 +512,7 @@ function friendlyInstallErrorText(msg) {
     return `${error}\nIncrease the Android data partition under Settings → Performance & Resources, then select Expand Data Partition Now.`;
   }
   if (/NO_MATCHING_ABIS/i.test(error)) {
-    return `${error}\nCheck that the Android 14 compatible image is installed, then see the ARM section of the user manual.`;
+    return `${error}\nCheck that the Android compatible image is installed, then see the ARM section of the user manual.`;
   }
   if (/INSTALL_FAILED_ALREADY_EXISTS|INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match/i.test(error)) {
     return `${error}\nThe existing app has a different signature. Use an APK signed by the same developer, or uninstall the existing app first.`;
@@ -592,6 +592,9 @@ async function launchApp(pkg) {
     setTimeout(t.dismiss, 1600);
     setTimeout(() => api.winHide(), 900);
     setTimeout(refreshApps, 1200);
+  } else if (r.needsSetup) {
+    t.update({ title: 'Android is not ready yet', body: r.error, type: 'info', spinner: false });
+    setTimeout(t.dismiss, 9000);
   } else {
     t.update({ title: 'Startup failed', body: r.error, type: 'error' });
     setTimeout(t.dismiss, 6000);
@@ -960,9 +963,11 @@ function renderDrivers(r) {
   const errors = (r && r.errors) || [];
   const onCount = drivers.filter((d) => d.enabled && d.matched).length;
   if (sum) {
-    const accel = host.accel === 'none' ? 'No hardware acceleration' : (host.accel || 'Unknown');
+    // Acceleration is tested with the emulator: without it, "none" only means "not checked yet".
+    const accel = !host.emulatorVersion ? 'Acceleration not checked yet'
+      : host.accel === 'none' ? 'No hardware acceleration' : (host.accel || 'Unknown');
     sum.textContent = `Host: ${host.platform || ''}/${host.arch || ''} · GPU: ${host.gpuVendor || 'Unknown'} · ${accel}`
-      + ` · Emulator ${host.emulatorVersion || 'unknown'} · Profiles: ${drivers.length} available, ${onCount} active.`
+      + ` · Emulator ${host.emulatorVersion || 'not downloaded yet'} · Profiles: ${drivers.length} available, ${onCount} active.`
       + (errors.length ? ` ${errors.length} Failed to load a file (see below).` : '');
   }
   list.textContent = '';
@@ -1067,6 +1072,8 @@ function fillSettings(s) {
     Number(s.engine.keepBackground) >= 0 ? Number(s.engine.keepBackground) : 1,
   );
   $('setCompat').checked = !!(s.runtime && s.runtime.compatImage);
+  $('setKernelSu').checked = !(s.runtime && s.runtime.kernelsu === false);
+  $('setAndroidVersion').value = (s.runtime && s.runtime.androidVersion) || '17';
   $('setAutoShortcut').checked = !!s.createShortcutOnInstall;
   $('setStartMenuShortcut').checked = s.createStartMenuShortcut !== false;
   $('setShortcutDir').value = s.shortcutDir || '';
@@ -1792,13 +1799,32 @@ function bindSettings() {
       toast({ title: 'System components restored', body: 'The packages will be restored when Android restarts.', type: 'info' });
     }
   });
+  $('setAndroidVersion').addEventListener('change', async (e) => {
+    const v = e.target.value;
+    e.target.disabled = true;
+    try {
+      const r = await api.setAndroidVersion(v);
+      if (!r.unchanged) {
+        toast({ title: `Android ${v} selected`, body: r.downloading ? `Downloading the Android ${v} image. Android starts when it is ready.` : 'Android restarts with this version when you open an app.', type: 'info' });
+      }
+    } catch (err) {
+      toast({ title: 'Could not switch Android version', body: err.message, type: 'error' });
+      e.target.value = ((await api.getSettings()).runtime || {}).androidVersion || '17';
+    } finally {
+      e.target.disabled = false;
+    }
+  });
+  $('setKernelSu').addEventListener('change', async (e) => {
+    await save({ runtime: { kernelsu: e.target.checked, kernelsuAutoDisabled: null } });
+    toast({ title: e.target.checked ? 'KernelSU root on' : 'KernelSU root off', body: 'Applies the next time Android starts.', type: 'info' });
+  });
   $('setCompat').addEventListener('change', async (e) => {
     const on = e.target.checked;
     await save({ runtime: { compatImage: on } });
     const env = ((state.status = await api.runtimeStatus()).env) || {};
     const ok = env.playImage && env.playImage.ok;
     $('compatInstallField').hidden = !on || !!ok;
-    if (on && !ok) toast({ title: 'ARM Compatibility Mode enabled', body: 'Download the Android 14 compatible image to continue (about 1.5 GB).', type: 'info' });
+    if (on && !ok) toast({ title: 'ARM Compatibility Mode enabled', body: 'Download the selected Android image to continue (Android 17 about 2.2 GB, Android 14 about 1.5 GB).', type: 'info' });
     else if (on) toast({ title: 'ARM Compatibility Mode enabled', body: 'Effective after restarting', type: 'info' });
   });
   $('setAutoShortcut').addEventListener('change', (e) => save({ createShortcutOnInstall: e.target.checked }));
@@ -1890,6 +1916,37 @@ function bindSettings() {
       body: r && r.fixed && r.fixed.length ? r.fixed.join(', ') : 'Desktop and start menu entry normal',
       type: 'ok',
     });
+  });
+
+  $('btnFullCheck').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const list = $('fullCheckList');
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    try {
+      const r = await api.fullCheck();
+      list.replaceChildren(...[...r.preflight, ...r.health].map((c) => {
+        const li = document.createElement('li');
+        li.className = c.ok ? 'ok' : c.level;
+        const head = document.createElement('strong');
+        head.textContent = `${c.ok ? '✓' : c.level === 'warn' ? '!' : '✗'} ${c.id}`;
+        const detail = document.createElement('span');
+        detail.textContent = ` ${c.detail}${!c.ok && c.hint ? ` → ${c.hint}` : ''}`;
+        li.append(head, detail);
+        return li;
+      }));
+      list.hidden = false;
+      toast({
+        title: r.errors ? `${r.errors} problem(s) found` : 'All checks passed',
+        body: `${r.warnings} warning(s)${r.androidChecked ? '' : ' · Android not running: start an app to also check inside Android'}`,
+        type: r.errors ? 'error' : 'ok',
+      });
+    } catch (err) {
+      toast({ title: 'Check failed', body: err.message, type: 'error' });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run Full Check';
+    }
   });
 
   $('btnDiagnostics').addEventListener('click', async () => {

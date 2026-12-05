@@ -388,8 +388,8 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'Accusations fail
 
   console.log('\n[Profile.js compatible mirror / full version]');
 
-  await test('PlayImageInfo Verify API 34 Compatible Mirror Integrity', async () => {
-    const dir = path.join(TMP, 'hydra', 'runtime', 'system-images', 'android-34', 'google_apis_playstore', 'x86_64');
+  await test('PlayImageInfo Verify API 37 Compatible Mirror Integrity', async () => {
+    const dir = path.join(TMP, 'hydra', 'runtime', 'system-images', 'android-37', 'google_apis_playstore', 'x86_64');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'kernel-ranchu'), 'k');
     const prov = new Provisioner(path.join(__dirname, '..'));
@@ -397,7 +397,38 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'Accusations fail
     assert(!prov.playImageInfo().ok, 'A mirror that’s too small should not be judged ready.');
     fs.writeFileSync(path.join(dir, 'system.img'), Buffer.alloc(301 * 1024 * 1024));
     const info = prov.playImageInfo();
-    assert(info.ok && info.api === '34' && info.tag === 'google_apis_playstore', `API 34 compatible mirrors ready to be determined: ${JSON.stringify(info)}`);
+    assert(info.ok && info.api === '37' && info.tag === 'google_apis_playstore', `API 37 compatible mirrors ready to be determined: ${JSON.stringify(info)}`);
+  });
+
+  await test('Android version switch: separate AVD folder, image of the selected version only', async () => {
+    const store = require('../src/core/store');
+    const before = store.getSettings().runtime.androidVersion;
+    const root = path.join(TMP, 'hydra', 'runtime', 'system-images');
+    const mk = (api) => {
+      const dir = path.join(root, `android-${api}`, 'google_apis_playstore', 'x86_64');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'kernel-ranchu'), 'k');
+      fs.writeFileSync(path.join(dir, 'system.img'), Buffer.alloc(301 * 1024 * 1024));
+      return dir;
+    };
+    try {
+      const prov = new Provisioner(path.join(TMP, 'empty-app'));
+      store.saveSettings({ runtime: { androidVersion: '14' } });
+      const a14 = prov.paths().avdHome;
+      fs.rmSync(path.join(root, 'android-34'), { recursive: true, force: true });
+      mk('37');
+      assert(!prov.systemImageInfo().ok, 'Android 14 selected must not boot the Android 17 image');
+      mk('34');
+      const s14 = prov.systemImageInfo();
+      assert(s14.ok && s14.api === '34', `Android 14 image expected: ${JSON.stringify(s14)}`);
+      store.saveSettings({ runtime: { androidVersion: '17' } });
+      const s17 = prov.systemImageInfo();
+      assert(s17.ok && s17.api === '37', `Android 17 image expected: ${JSON.stringify(s17)}`);
+      assert(prov.paths().avdHome === `${a14}-a17`, `Android 17 must use its own AVD folder: ${prov.paths().avdHome} vs ${a14}`);
+      assert(prov.playImageInfo().api === '37', 'playImageInfo follows the selected version');
+    } finally {
+      store.saveSettings({ runtime: { androidVersion: before || '17' } });
+    }
   });
 
   await test('Hydra branding and manual links are present in About', () => {

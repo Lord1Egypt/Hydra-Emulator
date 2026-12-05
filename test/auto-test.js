@@ -165,9 +165,9 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
       const b = Buffer.alloc(size || 16, 65);
       fs.writeFileSync(p, b);
     };
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'system.img'), 1024);
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'kernel-ranchu'), 16);
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'NOTICE.txt'), 2048);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'system.img'), 1024);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'kernel-ranchu'), 16);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'NOTICE.txt'), 2048);
     mk(path.join(root, 'system-images', 'android-30', 'default', 'x86_64', 'system.img'), 512);
     mk(path.join(root, 'emulator', 'qemu', 'windows-x86_64', 'qemu-system-aarch64.exe'), 128);
     mk(path.join(root, 'emulator', 'qemu', 'windows-x86_64', 'qemu-system-x86_64.exe'), 128);
@@ -2060,7 +2060,7 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
       const { Provisioner } = require('../src/core/provision');
       // Simulate complete version install package / Shop MSIX: Only .xxz, no system. img to be rolled out
       const root = path.join(tmp, 'rt');
-      const dir = path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64');
+      const dir = path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64');
       sparse(path.join(dir, 'system.img.xz'), 320 * 1024 * 1024);
       fs2.writeFileSync(path.join(dir, 'kernel-ranchu'), 'x');
       store.saveSettings({ runtime: { dir: root } });
@@ -2460,11 +2460,13 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
 
     // 1) The real WHPX function for emulators is HypervisorPlatform (virtual platform is WSL2)),
     //    It has to be in front of the front; both are open once to cover different machines.
-    assert(/for \(const f of \['HypervisorPlatform', 'VirtualMachinePlatform'\]\)/.test(mainJs),
-      'You have to start with the one that the Hypervisor Platform really needs.)');
+    assert(/enableWindowsFeature\(\['HypervisorPlatform', 'VirtualMachinePlatform'\]\)/.test(mainJs),
+      'Hypervisor Platform first, both features in one elevation');
+    assert(/State -ne 'Enabled'/.test(mainJs), 'A feature that is already on must not be enabled again');
+    assert(/virtInFlight/.test(mainJs), 'Concurrent requests share one elevation');
     // 2) Can't use WinHvPlatform.dll as a switch: Modern Windows has always been there.,
     //    This way, it’s gonna keep the machine that really needs to function out of the door.
-    const handler = mainJs.slice(mainJs.indexOf("ipcMain.handle('provision:enableVirtualization'"));
+    const handler = mainJs.slice(mainJs.indexOf('const enableVirtualization = async'));
     const handlerBody = handler.slice(0, 4000);
     assert(!/if \(hv\.dll\) \{/.test(handlerBody), 'WinHvPlatform.dll');
     // 3) Shop (MSIX) version: returns to manual guidance without the right of access, instead of playing a failed UAC

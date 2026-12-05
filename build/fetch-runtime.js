@@ -3,7 +3,7 @@
  * Build Full Version when inside running:
  *   Node build/fetch-runtie.js < Output Directory>
  * Output < Output Directory >/runtime/:
- *   emulator/ + platform-tools/ + aehd/ + system-images/android-34/google_apis_playstore/x86_64/
+ *   emulator/ + platform-tools/ + aehd/ + system-images/android-37/google_apis_playstore/x86_64/
  * All downloads and verifications through the official channel of Provisioner are identical to the online version.
  */
 const path = require('path');
@@ -36,7 +36,7 @@ const log = (p) => console.log(`[${p.stage}] ${p.message} ${p.percent != null ? 
   const ok =
     fs.existsSync(path.join(outRoot, 'emulator', 'emulator.exe')) &&
     fs.existsSync(path.join(outRoot, 'platform-tools', 'adb.exe')) &&
-    fs.existsSync(path.join(outRoot, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'system.img'));
+    fs.existsSync(path.join(outRoot, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'system.img'));
   if (!ok) throw new Error('Could not close temporary folder: %s');
 
   // Packaging streamlined: Only QEMUs of x86_64 and components necessary for headless operation are retained.

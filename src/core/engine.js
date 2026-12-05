@@ -11,10 +11,12 @@ const { spawn, execFile } = require('child_process');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
-const { Provisioner } = require('./provision');
-const { EmulatorEngine } = require('./emulator');
+const provision = require('./provision');
+const { Provisioner } = provision;
+const { EmulatorEngine, AVD_NAME } = require('./emulator');
 const doctor = require('./doctor');
 const container = require('./container');
 const backends = require('./backends');
@@ -23,6 +25,40 @@ const LOG_DIR = path.join(store.DATA_DIR, 'logs');
 const MONITOR_PORT = 5556;
 const EMU_PORT = 5554;
 const EMU_SERIAL = `emulator-${EMU_PORT}`;
+
+/**
+ * Ask the emulator console on port which AVD folder it runs ("avd path"). Returns '' when the
+ * console does not answer. The token is the one the emulator writes for console authentication.
+ */
+function consoleAvdPath(port, tokenFiles, timeout = 4000) {
+  let token = '';
+  for (const f of tokenFiles) {
+    try { token = fs.readFileSync(f, 'utf8').trim(); if (token) break; } catch (_) { /* next */ }
+  }
+  return new Promise((resolve) => {
+    let buf = '';
+    let stage = 0;
+    const done = (v) => { try { sock.destroy(); } catch (_) { /* ignore */ } resolve(v); };
+    const sock = net.connect({ host: '127.0.0.1', port });
+    sock.setTimeout(timeout, () => done(''));
+    sock.on('error', () => done(''));
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      if (stage === 0 && /OK\r?\n/.test(buf)) {
+        stage = 1; buf = '';
+        sock.write(token ? `auth ${token}\r\n` : 'avd path\r\n');
+        if (!token) stage = 2;
+      } else if (stage === 1 && /OK\r?\n|KO/.test(buf)) {
+        if (/KO/.test(buf)) return done('');
+        stage = 2; buf = '';
+        sock.write('avd path\r\n');
+      } else if (stage === 2 && /OK\r?\n|KO/.test(buf)) {
+        const line = buf.split(/\r?\n/).map((l) => l.trim()).find((l) => l && l !== 'OK');
+        done(/KO/.test(buf) ? '' : (line || ''));
+      }
+    });
+  });
+}
 
 /** TCP Port is bugged.) */
 function portAlive(port, timeout = 150) {
@@ -328,7 +364,34 @@ class Runtime {
    * Start Android with official emulator.
    * Unlike QEMU+ISO, there's no "installation" here: mirrors themselves are systems, start and start.
    */
+  /**
+   * Boot, and if Android panics right after KernelSU starts, turn KernelSU off, put the stock
+   * ramdisk back and boot once more, so a bad root patch never leaves the user without Android.
+   */
   async bootEmulator({ env, onLog = () => {} } = {}) {
+    const r = await this._bootEmulatorOnce({ env, onLog });
+    const d = r && r.diagnosis;
+    if (r.ok || !d || d.code !== 'GUEST_PANIC') return r;
+    const info = this.provisioner.playImageInfo();
+    if (!info.ok || !require('./ksu').imageIsRooted(info.dir)) return r;
+    // Any panic on a rooted image: boot the stock ramdisk once to tell whether KernelSU is the cause.
+    this.log(`Android panicked on the KernelSU image (${d.detail}); retrying with the stock ramdisk`);
+    onLog('Android did not start with KernelSU root. Trying again without root…');
+    store.saveSettings({ runtime: { kernelsu: false, kernelsuAutoDisabled: { at: new Date().toISOString(), reason: d.detail, kernelLog: d.kernelLog } } });
+    this.provisioner.removeKernelSu();
+    this.emulator.invalidateSnapshot();
+    this.emulator.forceColdBootOnNextStart();
+    const again = await this._bootEmulatorOnce({ env, onLog });
+    if (again.ok) {
+      onLog('Android started without root. KernelSU Root is off; see Settings → Diagnostics → Run Full Check for the kernel log.');
+      return { ...again, kernelSuDisabled: true };
+    }
+    // The stock ramdisk fails too: KernelSU is not the cause, so the user's setting is restored.
+    store.saveSettings({ runtime: { kernelsu: true, kernelsuAutoDisabled: null } });
+    return again;
+  }
+
+  async _bootEmulatorOnce({ env, onLog = () => {} } = {}) {
     if (this.vmStarting) {
       const started = Date.now();
       while (this.vmStarting && Date.now() - started < 300000) {
@@ -346,6 +409,8 @@ class Runtime {
     if (!accel.ok) {
       onLog('Hardware acceleration not detected: Simulate autoback software (first opening is significantly slower without manual settings))');
     }
+
+    await this._syncKernelSu(onLog);
 
     this.vmStarting = true;
     try {
@@ -439,6 +504,7 @@ class Runtime {
         };
       }
       this.lastActivity = Date.now();
+      this._ownCache = {};
       this.emuSerial = st.serial || this.emulator.serial;
       const client = this.client(this.emuSerial);
       await this.prepare(client);
@@ -650,10 +716,116 @@ class Runtime {
     return false;
   }
 
+  /**
+   * Make the image match the KernelSU setting before a boot. A ramdisk change invalidates
+   * the Quick Boot snapshot. Failure is logged and Android boots without root.
+   */
+  async _syncKernelSu(onLog = () => {}) {
+    const want = this.settings.runtime.kernelsu !== false;
+    try {
+      const info = this.provisioner.playImageInfo();
+      if (!info.ok || info.compressed) return;
+      const ksu = require('./ksu');
+      const rooted = ksu.imageIsRooted(info.dir);
+      // An image patched by an older or interrupted patch is rebuilt from the stock copy before it can panic.
+      const check = rooted ? ksu.inspectImage(info.dir) : null;
+      if (want === rooted && (!check || check.ok)) return;
+      if (check && !check.ok) this.log(`KernelSU image check failed (${check.problems.join('; ')}); patching again from the stock ramdisk`);
+      if (want) {
+        if (rooted) this.provisioner.removeKernelSu();
+        const r = await this.provisioner.installKernelSu((p) => onLog(p.message));
+        const after = ksu.inspectImage(info.dir);
+        if (!after.ok) {
+          this.provisioner.removeKernelSu();
+          throw new Error(`patched image failed its check: ${after.problems.join('; ')}`);
+        }
+        this.log(`KernelSU added to the image (${r.kmi || 'already'})`);
+      } else {
+        this.provisioner.removeKernelSu();
+        this.log('KernelSU removed from the image');
+      }
+      this.emulator.invalidateSnapshot();
+      this.emulator.forceColdBootOnNextStart();
+    } catch (e) {
+      this.log(`KernelSU setup failed, booting without root: ${e.message}`);
+      onLog(`KernelSU setup failed: ${e.message}`);
+    }
+  }
+
+  /**
+   * Checks inside the running Android: version matches the selection, Google Play and Play
+   * services, ARM translation, KernelSU module and manager, network, and the kernel console of
+   * this boot. Returns [{ id, ok, level, detail, hint }].
+   */
+  async healthCheck(client = this.client()) {
+    const checks = [];
+    const add = (id, ok, detail, hint = '', level = ok ? 'info' : 'error') => checks.push({ id, ok, level, detail, hint });
+    const sh = async (cmd) => String(await client.shell(cmd, { timeout: 15000 }).catch((e) => `ERR ${e.message}`)).trim();
+    const { ANDROID_IMAGES, androidVersion } = require('./provision');
+    const spec = ANDROID_IMAGES[androidVersion()];
+    const boot = await sh('getprop sys.boot_completed');
+    add('android.booted', boot === '1', `sys.boot_completed=${boot || '(empty)'}`, 'Android is still starting, or it is stuck: see logs/kernel.log.');
+    const sdk = await sh('getprop ro.build.version.sdk');
+    const release = await sh('getprop ro.build.version.release');
+    add('android.version', sdk === spec.api, `Android ${release} (SDK ${sdk}), selected ${spec.label} (SDK ${spec.api})`, 'Restart Android to boot the selected version.');
+    const vending = (await sh('pm path com.android.vending')).split('\n')[0].trim();
+    add('gapps.playstore', vending.startsWith('package:'), vending || 'not installed', 'The image is not a Google Play image: download it again.');
+    const gms = (await sh('pm path com.google.android.gms')).split('\n')[0].trim();
+    add('gapps.services', gms.startsWith('package:'), gms ? gms.split('/').slice(0, 4).join('/') : 'not installed', 'The image is not a Google Play image: download it again.');
+    const abis = await sh('getprop ro.product.cpu.abilist');
+    add('arm.translation', /arm64-v8a/.test(abis), abis, 'ARM apps will not install on this image.', /arm64-v8a/.test(abis) ? 'info' : 'warn');
+    if (this.settings.runtime.kernelsu !== false) {
+      const mod = await sh('grep -w kernelsu /proc/modules');
+      add('kernelsu.module', /\bLive\b/.test(mod), mod || 'kernelsu module not loaded', 'The image is not patched or the patch failed: see logs/kernel.log, or turn KernelSU Root off and on.');
+      const mgr = (await sh(`pm path ${require('./ksu').MANAGER_PACKAGE}`)).split('\n')[0].trim();
+      add('kernelsu.manager', mgr.startsWith('package:'), mgr || 'KernelSU manager app not installed', 'Restart Android; Hydra installs the manager after boot.', mgr.startsWith('package:') ? 'info' : 'warn');
+    }
+    const kernel = this.emulator.kernelLines || [];
+    if (kernel.length) {
+      const bad = kernel.filter((l) => /Kernel panic|Attempted to kill init|init: Failed|FirstStageMount not available/.test(l));
+      add('kernel.console', bad.length === 0, bad.length ? bad.slice(0, 3).join(' | ') : `${kernel.length} recent kernel lines, no panic or init failure`, 'Full log: logs/kernel.log', bad.length ? 'error' : 'info');
+    } else {
+      add('kernel.console', true, 'no kernel lines in this session (Android restored from a Quick Boot snapshot)', '', 'info');
+    }
+    const net = await this.emulator.checkNetwork(this.adbPath()).catch(() => null);
+    add('android.network', !!(net && net.ok), net ? (net.ok ? 'online' : (net.reason || 'offline')) : 'not checked', 'Diagnostics & Fixes → Repair network.', 'warn');
+    return checks;
+  }
+
+  /** Forget per-device state after the Android version changes (another AVD and image). */
+  resetAndroidState() {
+    this._ksuManagerChecked = false;
+    this._freeformReady = false;
+    this._localeCorrection = null;
+  }
+
+  /** Install the KernelSU manager app once per boot when root is on and the app is missing. */
+  async _ensureKernelSuManager(client) {
+    if (this._ksuManagerChecked || this.settings.runtime.kernelsu === false) return;
+    this._ksuManagerChecked = true;
+    const ksu = require('./ksu');
+    try {
+      if (await client.isInstalled(ksu.MANAGER_PACKAGE)) return;
+      const apk = await this.provisioner.kernelSuManagerApk();
+      await client.install(apk);
+      this.log('KernelSU manager installed');
+    } catch (e) {
+      this._ksuManagerChecked = false;
+      this.log(`KernelSU manager install failed: ${e.message}`);
+    }
+  }
+
+  /** Resolves when the KernelSU manager install started by prepare() has finished. */
+  kernelSuManagerReady() {
+    return this._ksuManagerPromise || Promise.resolve();
+  }
+
   async prepare(client) {
     if (!this._freeformReady) {
       try { this._freeformReady = await client.ensureFreeform(); } catch (_) { /* ignore */ }
     }
+    // Not awaited: other apps start without waiting; opening KernelSU itself waits (kernelSuManagerReady).
+    this._ksuManagerPromise = this._ensureKernelSuManager(client).catch(() => {});
     await this._ensureSystemLocale(client);
     this.startWatchdog();
   }
@@ -870,6 +1042,8 @@ class Runtime {
     await this.client().exec(['kill-server'], { withSerial: false, timeout: 8000 }).catch(() => {});
 
     for (const port of alive) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!await this.isOurEmulator(port)) continue;
       const serial = `127.0.0.1:${port + 1}`;
       const c = this.client(serial);
       let booted = '';
@@ -910,6 +1084,42 @@ class Runtime {
   }
 
   /** What process is a TCP port listening to?) */
+  /**
+   * True only for an emulator running this Hydra's own AVD. Another Hydra profile, Android Studio
+   * or any other emulator on the same ports is never reused, taken over or killed.
+   */
+  async isOurEmulator(port) {
+    const hit = this._ownCache && this._ownCache[port];
+    if (hit && Date.now() - hit.at < 30000) return hit.ours;
+    const ours = await this._isOurEmulator(port);
+    this._ownCache = { ...(this._ownCache || {}), [port]: { ours, at: Date.now() } };
+    return ours;
+  }
+
+  /** The current serial (emulator-5554 or 127.0.0.1:5555) belongs to this Hydra's emulator. */
+  async ownsCurrentDevice() {
+    const serial = this.emuSerial || '';
+    const m = /(\d+)$/.exec(serial);
+    if (!m) return false;
+    return this.isOurEmulator(Number(m[1]) - (/^emulator-/.test(serial) ? 0 : 1));
+  }
+
+  async _isOurEmulator(port) {
+    const home = this.provisioner.paths().avdHome;
+    const reported = await consoleAvdPath(port, [
+      path.join(home, '.emulator_console_auth_token'),
+      path.join(os.homedir(), '.emulator_console_auth_token'),
+    ]);
+    if (!reported) return false;
+    const norm = (p) => {
+      const abs = path.resolve(String(p).trim());
+      try { return fs.realpathSync.native(abs).toLowerCase(); } catch (_) { return abs.toLowerCase(); }
+    };
+    const ours = norm(reported) === norm(path.join(home, `${AVD_NAME}.avd`));
+    if (!ours) this.log(`emulator on port ${port} runs ${reported}, not this Hydra's AVD: left alone`);
+    return ours;
+  }
+
   async pidOnPort(port) {
     return new Promise((resolve) => {
       const { execFile } = require('child_process');
@@ -947,7 +1157,7 @@ class Runtime {
 
   async _ensureInner({ onLog = () => {} } = {}) {
     const client = this.client();
-    if (await client.isOnline()) {
+    if (await client.isOnline() && await this.ownsCurrentDevice()) {
       /**
        * "Online" is not "workable."
        *
@@ -980,7 +1190,12 @@ class Runtime {
     // The rest of the session is left to the rest of the process.
     try {
       const devices = await client.devices();
-      const running = devices.find((d) => /^emulator-\d+$/.test(d.serial) && d.state === 'device');
+      let running = null;
+      for (const d of devices) {
+        if (!/^emulator-\d+$/.test(d.serial) || d.state !== 'device') continue;
+        // eslint-disable-next-line no-await-in-loop
+        if (await this.isOurEmulator(Number(/(\d+)$/.exec(d.serial)[1]))) { running = d; break; }
+      }
       if (running) {
         this.emuSerial = running.serial;
         const m = /(\d+)$/.exec(running.serial);
@@ -1033,8 +1248,8 @@ class Runtime {
         ok: false,
         needsSetup: env.emulator.ok ? 'sysimg' : 'provision',
         error: env.emulator.ok
-          ? 'The system image: "Down-down-system image" is fine.'
-          : 'Component not yet deployed at operational time',
+          ? `The ${provision.ANDROID_IMAGES[provision.androidVersion()].label} image is not downloaded yet (about ${provision.ANDROID_IMAGES[provision.androidVersion()].approx}).`
+          : 'The Android engine is not downloaded yet.',
         env,
       };
     }
@@ -1290,8 +1505,23 @@ class Runtime {
         runtimeDir: env.root,
         serial: this.emuSerial,
         bootLog: this.bootLog,
+        checks: await this.fullCheck().catch((e) => ({ error: e.message })),
+        kernelTail: (this.emulator.kernelLines || []).slice(-80),
       },
     });
+  }
+
+  /**
+   * Preflight checks always; health checks too when Android is online. Summary counts errors and
+   * warnings so the UI and the CLI can show one line.
+   */
+  async fullCheck() {
+    const preflight = await this.provisioner.preflight();
+    let health = [];
+    if ((this.vmRunning || this.emuSerial) && await this.client().isOnline().catch(() => false)) health = await this.healthCheck();
+    const all = [...preflight, ...health];
+    const bad = (lvl) => all.filter((c) => !c.ok && c.level === lvl).length;
+    return { at: new Date().toISOString(), preflight, health, errors: bad('error'), warnings: bad('warn'), androidChecked: health.length > 0 };
   }
 
   usage() { return require('./layers').summary(this.provisioner.paths().root); }

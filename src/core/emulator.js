@@ -20,6 +20,10 @@ const drivers = require('./drivers');
 const userdata = require('./userdata');
 
 const AVD_NAME = 'hydra';
+// Guest kernel console lines ("[    1.234567] ...") from -show-kernel.
+const KERNEL_LINE = /^\[\s*\d+\.\d+\]/;
+const GUEST_PANIC = /Kernel panic - not syncing|Attempted to kill init/;
+const KERNEL_NOTABLE = /Kernel panic|Attempted to kill init|KernelSU: welcome|ksuinit|init: (init first stage|Switching root|init second stage|Failed|Unable)|FirstStageMount/;
 const SNAPSHOT_NAME = 'hydra';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -616,6 +620,9 @@ class EmulatorEngine {
       ANDROID_EMULATOR_HOME: avdHome,
       ANDROID_ADB_SERVER_PORT: adbPort,
       ANDROID_EMULATOR_USE_SYSTEM_LIBS: '',
+      // Hydra sizes RAM and CPUs to the host itself. Without this the emulator opens a modal
+      // "Compatibility Warnings" dialog (Android 17 suggests 16 GB host RAM) that stalls an unattended boot.
+      ANDROID_EMU_SKIP_SYSTEM_CHECKS: '1',
       ...(plan.accel === 'off' ? { ANDROID_I_WANT_MY_TCG: 'yes' } : {}),
       // Environmental variables driving the declaration: release only ANDROID_/QEMU_/LIBGL_/MESA_/EMUGL_ prefix (see Drivers.js))
       ...((this._driverEffect && this._driverEffect.env) || {}),
@@ -630,7 +637,7 @@ class EmulatorEngine {
   buildArgs({
     headless = true, accel = 'auto', port = 5554,
     gpu = 'software', memoryMB = 2048, cores = 2,
-    snapshot = true, wipe = false, lcd = null,
+    snapshot = true, wipe = false, lcd = null, kernelLog = '',
   } = {}) {
     // Driver can fix the rendering backend / mandatory software simulation. Put it in front of gpu/ accel,
     // So all the logic behind it (-accel off, config.ini hw.gpu.mode) follows it.
@@ -645,6 +652,10 @@ class EmulatorEngine {
       ...(this.settings?.engine?.audio === false ? ['-no-audio'] : []),
       '-no-boot-anim',
       '-no-metrics',
+      // Guest kernel console into logs/kernel.log. spawnOnce follows the file and stops the attempt as
+      // soon as the guest panics (otherwise a panic loop looks like a slow boot). It has to be a file:
+      // QEMU's stdio console on Windows prints nothing when stdin is not a console, as when Hydra spawns it.
+      ...(kernelLog ? ['-show-kernel', '-shell-serial', `file:${kernelLog}`] : []),
       // Turn off the crash report: once a history crash has been reported, emulator will play the "Approval to Upload" model box.,
       // Main threads are stuck, never working.
       '-crash-report-mode', 'disabled',
@@ -735,10 +746,13 @@ class EmulatorEngine {
   spawnOnce(plan, { headless, onLog, logFile }) {
     const loc = this.locate();
     const env = this.env(loc.root, plan);
+    const kernelLog = path.join(path.dirname(logFile || path.join(store.DATA_DIR, 'logs', 'x')), 'kernel.log');
+    try { fs.rmSync(kernelLog, { force: true }); } catch (_) { /* ignore */ }
     const args = this.buildArgs({
       headless, accel: plan.accel, port: plan.port, gpu: plan.gpu,
       memoryMB: plan.memoryMB, cores: plan.cores,
       snapshot: plan.snapshot, wipe: plan.wipe, lcd: plan.lcd,
+      kernelLog: doctor.shortPath(path.dirname(kernelLog)).replace(/\\/g, '/') + '/kernel.log',
     });
     this._logWrite(logFile, `\n--- ${new Date().toISOString()} ${plan.label} ---\n${loc.emulatorExe} ${args.join(' ')}\n`);
 
@@ -756,6 +770,7 @@ class EmulatorEngine {
     this.proc = proc;
     try { proc.unref(); } catch (_) { /* ignore */ }
 
+    this._followKernelLog(kernelLog, logFile);
     const pipe = (stream) => {
       stream.setEncoding('utf8');
       let buf = '';
@@ -797,6 +812,55 @@ class EmulatorEngine {
   }
 
   /** Write simulator logs: scroll with size to avoid long-term use of writing disks */
+  /** Read what QEMU appends to kernel.log, once a second, for as long as this emulator process lives. */
+  _followKernelLog(kernelLog, logFile) {
+    if (this._kernelTimer) clearInterval(this._kernelTimer);
+    this.guestPanic = null;
+    this.kernelLines = [];
+    const proc = this.proc;
+    let pos = 0;
+    let rest = '';
+    const read = () => {
+      let fd = null;
+      try {
+        fd = fs.openSync(kernelLog, 'r');
+        const size = fs.fstatSync(fd).size;
+        if (size > pos) {
+          const buf = Buffer.alloc(Math.min(size - pos, 4 * 1024 * 1024));
+          const n = fs.readSync(fd, buf, 0, buf.length, pos);
+          pos += n;
+          const lines = (rest + buf.toString('utf8', 0, n)).split(/\r?\n/);
+          rest = lines.pop() || '';
+          const kernel = lines.filter((l) => KERNEL_LINE.test(l));
+          if (kernel.length) this._onKernelLines(kernel, kernelLog, logFile);
+        }
+      } catch (_) { /* not created yet */ } finally {
+        if (fd !== null) try { fs.closeSync(fd); } catch (_) { /* ignore */ }
+      }
+      if (this.proc !== proc) { clearInterval(this._kernelTimer); this._kernelTimer = null; }
+    };
+    this._kernelTimer = setInterval(read, 1000);
+    this._kernelTimer.unref?.();
+    this._readKernelNow = read;
+  }
+
+  /**
+   * Guest kernel console lines: the last 400 stay in memory for the health check, and the few that
+   * matter (KernelSU, first-stage init, panics) also go to emulator.log. A panic marks the attempt
+   * as failed right away.
+   */
+  _onKernelLines(lines, kernelLog, logFile) {
+    this.kernelLines.push(...lines);
+    if (this.kernelLines.length > 400) this.kernelLines.splice(0, this.kernelLines.length - 400);
+    for (const l of lines) {
+      if (KERNEL_NOTABLE.test(l)) this._logWrite(logFile, `kernel: ${l.trim()}\n`);
+      if (!this.guestPanic && GUEST_PANIC.test(l)) {
+        this.guestPanic = { line: l.trim(), context: this.kernelLines.slice(-30), kernelLog };
+        this.log(`guest kernel panic: ${l.trim()}`);
+      }
+    }
+  }
+
   _logWrite(file, text) {
     const limit = Math.max(2048, Number(this.settings?.engine?.logLimitKB || 2048) * 4);
     require('./logfile').append(file, text, limit);
@@ -1396,6 +1460,11 @@ class EmulatorEngine {
         } catch (_) { state = 'pending'; }
         if (state === 'ok') { ok = true; break; }
         if (state === 'fatal') { fatal = true; break; }
+        if (this.guestPanic) {
+          this.lastDiagnosis = doctor.guestPanicDiagnosis(this.guestPanic);
+          fatal = true;
+          break;
+        }
         // As long as adb can execute shell, indicates that the kernel is already guided, the normal Vulkan/EGL information in the log is not a failure.
         if (state === 'booting') sawBooting = true;
         // 45 seconds is still completely unconnected, and the log has a definite fatal error.
@@ -1452,6 +1521,13 @@ class EmulatorEngine {
       const d = fatal ? (this.lastDiagnosis || doctor.diagnose(attemptLines)) : doctor.diagnose(attemptLines);
       this.attempts.push({ plan: plan.label, diagnosis: d.code, timeout: !fatal, exitCode: this.lastExitCode });
       this.lastDiagnosis = d;
+      // The guest itself fails: other GPU/RAM parameters boot the same kernel and ramdisk into the same panic.
+      if (d.code === 'GUEST_PANIC') {
+        onLog(`${d.title}: ${d.hint}`);
+        // eslint-disable-next-line no-await-in-loop
+        await this.killAttempt();
+        break;
+      }
       lastError = fatal ? `${d.title}: ${d.hint}` : 'Overtime (perhaps for the first time, slow steering or hardware acceleration not effective))';
       onLog(`${lastError}, Automatically retry a new set of parameters…`);
       // The authorization dialogue box is not a problem with rendering backends, do not add the current GPU to the "start or drop" blacklist,
@@ -1470,6 +1546,7 @@ class EmulatorEngine {
         image: choice,
         exitCode: this.lastExitCode,
         exitMeaning: describeExitCode(this.lastExitCode),
+        guestPanic: this.guestPanic,
       },
     });
     const err = new Error(

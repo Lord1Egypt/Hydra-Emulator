@@ -54,13 +54,11 @@ jobs:
           node build/incremental.js "dist/Hydra Emulator-win64-portable" $tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare the Android runtime
-        run: node build/fetch-runtime.js engine
-
-      - run: node build/prepare-runtime.js --force
-        env:
-          XZ_PRESET: '6'
-          XZ_TIMEOUT_MS: '3600000'
+      # Google's emulator and Android images are not republished: the installer, like the portable
+      # build, downloads them from Google on first run. Only the VC++ runtime is bundled.
+      - name: Empty bundled runtime folder
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path 'build/runtime' | Out-Null
 
       - name: Download the VC++ runtime
         shell: pwsh
@@ -69,15 +67,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package the Windows installer
-        run: npx electron-builder --win nsis --publish never
+        run: npx electron-builder --win nsis --publish never --config electron-builder.yml
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-
-      - name: Package the runtime archive
-        shell: pwsh
-        run: |
-          tar.exe -a -cf "Hydra-Emulator-runtime-$env:RELEASE_TAG.zip" -C 'build/runtime' .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload to the existing release
         env:
@@ -91,7 +83,6 @@ jobs:
             "Hydra-Emulator-$tag-win64-portable.zip"
             "Hydra-Emulator-$tag-manifest.json"
             "Hydra-Emulator-$tag-app.zip"
-            "Hydra-Emulator-runtime-$tag.zip"
             $setup.FullName
           )
           gh release upload "$tag" @assets --clobber

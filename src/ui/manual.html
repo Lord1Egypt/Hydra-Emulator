@@ -79,13 +79,13 @@ tbody tr:nth-child(even){background:#fbfcfd}
 </aside>
 <main>
 <h1 id="hydra-emulator-user-manual">Hydra Emulator User Manual</h1>
-<blockquote>Hydra Emulator v0.6.3 · Windows 10 and 11 (x64)</blockquote>
+<blockquote>Hydra Emulator v0.7.0 · Windows 10 and 11 (x64)</blockquote>
 <p>Hydra Emulator installs Android apps from APK files and opens them from Windows shortcuts. This manual covers initial setup, everyday use, and troubleshooting.</p>
 <h2 id="1-getting-started">1. Getting started</h2>
 <ol><li>Start Hydra Emulator on Windows.</li><li>Open <strong>Settings → General &amp; Installation</strong> and run the automatic runtime setup.</li><li>Drag an APK into Hydra Emulator or use <strong>Install APK</strong>.</li><li>Launch the installed app from its card or its desktop or Start menu shortcut.</li></ol>
 <p>Each shortcut uses the icon extracted from its APK. Hydra starts the Android runtime on demand and restores a compatible Quick Boot snapshot if one is available.</p>
 <h2 id="2-installation-and-first-launch">2. Installation and first launch</h2>
-<div class="tw"><table><thead><tr><th>Build</th><th>Runtime</th></tr></thead><tbody><tr><td>Light portable ZIP</td><td>Downloads the runtime and Android 14 image during initial setup.</td></tr><tr><td>Full portable ZIP</td><td>Includes the runtime and system image. Extract the archive before launching.</td></tr><tr><td>Windows installer</td><td>Installs the full runtime and adds a Windows uninstall entry.</td></tr><tr><td>MSIX</td><td>Packages the runtime and uses the configured Store or deployment channel for updates.</td></tr></tbody></table></div>
+<div class="tw"><table><thead><tr><th>Build</th><th>Runtime</th></tr></thead><tbody><tr><td>Light portable ZIP</td><td>Downloads the runtime and the selected Android image (17 by default, or 14) from Google during initial setup.</td></tr><tr><td>Full portable ZIP</td><td>Includes the runtime and system image. Extract the archive before launching.</td></tr><tr><td>Windows installer</td><td>Installs the full runtime and adds a Windows uninstall entry.</td></tr><tr><td>MSIX</td><td>Packages the runtime and uses the configured Store or deployment channel for updates.</td></tr></tbody></table></div>
 <p>See the <a href="https://github.com/Lord1Egypt/Hydra-Emulator/releases">GitHub releases page</a> for published builds. On the first launch, Hydra Emulator may need to download the runtime, expand the Android system image, initialize the guest data partition, and boot the guest. Subsequent launches can reuse that setup.</p>
 <h2 id="3-everyday-use">3. Everyday use</h2>
 <h3 id="3-1-install-and-remove-apps">3.1 Install and remove apps</h3>
@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fbfcfd}
 <p>Open <strong>Settings → Updates &amp; About → Check for Updates</strong>. Portable builds can use a small application update when the Electron version matches and the files pass verification. Otherwise Hydra falls back to a full portable download when one is available. The update leaves Android data and snapshots in their data directory. Store installations follow their Store update channel.</p>
 <h2 id="4-how-the-runtime-works">4. How the runtime works</h2>
 <h3 id="4-1-android-image-and-app-data">4.1 Android image and app data</h3>
-<p>Hydra's built-in runtime uses the Android 14 Google Play x86-64 system image. The image contains Android itself. Installed packages, user data, and Quick Boot snapshots reside in the virtual device directory. A damaged image or an incompatible data partition can prevent startup.</p>
+<p>Hydra's built-in runtime uses the Android 17 Google Play x86-64 system image by default, or Android 14 if you choose it under Settings → Android Version. Each version keeps its own Android data. Both are rooted with KernelSU unless you turn KernelSU Root off. The image contains Android itself. Installed packages, user data, and Quick Boot snapshots reside in the virtual device directory. A damaged image or an incompatible data partition can prevent startup.</p>
 <h3 id="4-2-hardware-acceleration">4.2 Hardware acceleration</h3>
 <p><strong>Windows Hypervisor Platform (WHPX)</strong> uses Windows virtualization features. <strong>Android Emulator Hypervisor Driver (AEHD)</strong> is an alternative when the host supports it. Hydra can fall back to software emulation, which can take several minutes to boot and may render more slowly.</p>
 <h3 id="4-3-arm-translation">4.3 ARM translation</h3>

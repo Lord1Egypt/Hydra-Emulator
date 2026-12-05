@@ -37,7 +37,7 @@ Hydra can use software emulation when acceleration is unavailable. First boot an
 ## First run
 
 1. Run Hydra Emulator on Windows.
-2. Open **Settings → General & Installation** and select **Auto Setup** to prepare the Android runtime. A light portable build downloads the emulator and Android 14 image on first use.
+2. Open **Settings → General & Installation** and select **Auto Setup** to prepare the Android runtime. A light portable build downloads the emulator and the Android 17 Google Play image from Google on first use, then roots it with KernelSU. Under Settings you can pick Android 14 instead and turn KernelSU root off.
 3. Drag an APK into Hydra or choose **Install APK**.
 4. Open the app from its card, desktop shortcut, or Start menu entry.
 

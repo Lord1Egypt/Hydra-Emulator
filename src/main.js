@@ -743,6 +743,7 @@ async function autoDeploy({ force = false } = {}) {
     succeeded = !!(after.adb.ok && after.emulator.ok && after.sysimg.ok);
     return { ok: succeeded };
   } catch (e) {
+    appLog(`AutoDeploy failed: ${e && (e.stack || e.message)}`);
     return { ok: false, error: e.message };
   } finally {
     // Only "real failure" cools down; successful deployment clears old failures.
@@ -783,8 +784,12 @@ function copyDirContents(src, dest) {
  *   Both used to be ok:false, UI can only say "not open," and the user has no idea that he has called it off.
  */
 function enableWindowsFeature(feature) {
+  const features = [].concat(feature);
   return new Promise((resolve) => {
-    const inner = `Enable-WindowsOptionalFeature -Online -FeatureName '${feature}' -NoRestart -All`;
+    // One elevated PowerShell for every feature; a feature that is already on is skipped.
+    const list = features.map((f) => `'${f}'`).join(',');
+    const inner = `foreach ($f in @(${list})) { if ((Get-WindowsOptionalFeature -Online -FeatureName $f).State -ne 'Enabled') `
+      + '{ Enable-WindowsOptionalFeature -Online -FeatureName $f -NoRestart -All | Out-Null } }';
     const ps = `try { $p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru `
       + `-ArgumentList @('-NoProfile','-NonInteractive','-Command',${JSON.stringify(inner)}); exit $p.ExitCode } `
       + 'catch { exit 1223 }';
@@ -811,12 +816,8 @@ function enableWindowsFeature(feature) {
  * It'll just keep the machine that really needs to be opened out the door.
  */
 async function enableWhpxFeatures() {
-  const steps = [];
-  for (const f of ['HypervisorPlatform', 'VirtualMachinePlatform']) {
-    // eslint-disable-next-line no-await-in-loop
-    steps.push(await enableWindowsFeature(f));
-  }
-  return { ok: steps.some((s) => s.ok), cancelled: steps.every((s) => s.cancelled), steps };
+  const r = await enableWindowsFeature(['HypervisorPlatform', 'VirtualMachinePlatform']);
+  return { ok: r.ok, cancelled: !!r.cancelled, steps: [r] };
 }
 
 /** Manual guide for shop editions: MSIX bag fix mediumIL, which is usually not available */
@@ -1146,6 +1147,50 @@ function buildTray() {
 }
 
 // - - - - - Core actions - - - -
+
+/**
+ * Apps installed inside Android (Google Play, the KernelSU manager) get the same card, icon and
+ * desktop shortcut as APKs installed through Hydra. Polls only while the Android runtime is running.
+ */
+const ADOPT_EVERY_MS = 15000;
+const adoptFailed = new Map();   // package -> time of last failure, retried after 10 minutes
+let adoptRunning = false;
+
+async function adoptGuestApps() {
+  if (adoptRunning || installBusy || !installer || !runtime) return;
+  adoptRunning = true;
+  try {
+    // Only when Android is already up: vmRunning misses an emulator Hydra took over from an earlier
+    // session, and ensure() alone would boot Android.
+    if (!runtime.vmRunning && !(await runtime.client().isOnline().catch(() => false))) return;
+    // Never make shortcuts for apps of an emulator another Hydra profile or tool is running.
+    if (!(await runtime.ownsCurrentDevice().catch(() => false))) return;
+    const rt = await runtime.ensure();
+    if (!rt.ok) return;
+    const known = new Set(store.getApps().map((a) => a.package));
+    const now = Date.now();
+    const fresh = (await rt.client.listPackages())
+      .filter((pkg) => !known.has(pkg) && !(adoptFailed.get(pkg) > now - 600000));
+    for (const pkg of fresh) {
+      if (installBusy) break;
+      try {
+        const { app: rec } = await installer.adopt(rt, pkg);
+        appLog(`adopted guest app ${pkg}`);
+        send('apps:changed');
+        windowctl.refreshShell().catch(() => {});
+        notify('App added', `${rec.label} was installed in Android${rec.shortcutPath ? '; desktop shortcut created' : ''}`);
+      } catch (e) {
+        adoptFailed.set(pkg, Date.now());
+        appLog(`adopt ${pkg} failed: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    appLog(`guest app scan failed: ${e.message}`);
+  } finally {
+    adoptRunning = false;
+  }
+}
+
 
 let installBusy = null;   // Installed file path: double-click APK to walk second-instance, cannot be loaded together
 let lastInstallErr = { msg: '', at: 0 };
@@ -1487,6 +1532,14 @@ async function launchOne(pkg) {
     // The next dot will be used to follow the same path that hides ebed.
     if (winAgent) armAgent(winAgent).catch(() => {});
     showWindow();
+    if (e && e.needsSetup && e.needsSetup !== 'disk') {
+      // Missing download, not a failure: show Setup and start (or keep) the download.
+      send('ui:navigate', 'setup');
+      const busy = deploying;
+      if (!busy) autoDeploy({ force: true }).catch(() => {});
+      const message = `${e.message} ${busy ? 'It is downloading now; the app opens once it is ready.' : 'Downloading it now; open the app again when it finishes.'}`;
+      return { ok: false, error: message, needsSetup: e.needsSetup };
+    }
     send('toast', { type: 'error', message: `Startup failed: ${e.message}` });
     return { ok: false, error: e.message };
   }
@@ -1989,6 +2042,21 @@ function registerIpc() {
     const r = await runtime.ensure({ onLog: (m) => send('runtime:log', m) });
     return r.ok ? { ok: true, engine: r.engine } : { ok: false, error: r.error, needsSetup: r.needsSetup };
   });
+  // Switch Android version (14 / 17): each has its own image and AVD. Stops Android, then
+  // downloads the selected image if it is missing. Apps reinstall from their APK backup on first launch.
+  ipcMain.handle('runtime:setAndroid', async (_e, version) => {
+    const v = String(version);
+    if (!require('./core/provision').ANDROID_IMAGES[v]) throw new Error(`Unsupported Android version ${v}`);
+    if (store.getSettings().runtime.androidVersion === v) return { ok: true, unchanged: true };
+    await runtime.stop().catch((e) => appLog(`stop before Android switch: ${e.message}`));
+    store.saveSettings({ runtime: { androidVersion: v } });
+    runtime.resetAndroidState();
+    appLog(`Android version set to ${v}`);
+    const env = await runtime.provisioner.checkEnv();
+    if (!env.sysimg.ok) autoDeploy({ force: true }).catch((e) => appLog(`deploy after Android switch: ${e.message}`));
+    return { ok: true, downloading: !env.sysimg.ok };
+  });
+
   ipcMain.handle('runtime:stop', async () => {
     await runtime.stop();
     return { ok: true };
@@ -2014,6 +2082,7 @@ function registerIpc() {
     return { profile: p, text: doctor.describeProfile(p) };
   });
 
+  ipcMain.handle('doctor:fullCheck', async () => runtime.fullCheck());
   ipcMain.handle('doctor:report', async () => {
     const r = await runtime.diagnostics();
     shell.showItemInFolder(r.file);
@@ -2042,6 +2111,12 @@ function registerIpc() {
         });
       }
       accel = await runtime.provisioner.emulatorAccel().catch(() => ({ ok: false }));
+      // Without the emulator, acceleration cannot be tested yet: read the Windows feature instead,
+      // so a PC that already has the Hypervisor Platform is not sent through an elevation it does not need.
+      if (!accel.ok && accel.kind === 'none') {
+        const f = await runtime.provisioner.windowsFeatures().catch(() => ({}));
+        if (f.HypervisorPlatform === 'enabled') accel = { ok: true, kind: 'whpx', pending: true, note: 'Windows Hypervisor Platform is on; checked again after the engine is installed' };
+      }
       if (!accel.ok) {
         // The store and installation paths are completely different. The hint must be written separately.:
         //   - The store (MSIX) version cannot be kernel-driven, and usually does not get a manager’s authorization.
@@ -2091,7 +2166,8 @@ function registerIpc() {
         issues.push({ code: 'emulator', severity: 'error', title: 'Engine not installed while running', hint: 'We need to deploy the running engine first (approximately 440 MB).', fix: 'deploy' });
       }
       if (!env.sysimg || !env.sysimg.ok) {
-        issues.push({ code: 'sysimg', severity: 'warn', title: 'system image not ready', hint: 'Reload the Android system image (approximately 1.5 GB).', fix: 'deploy' });
+        const spec = require('./core/provision').ANDROID_IMAGES[require('./core/provision').androidVersion()];
+        issues.push({ code: 'sysimg', severity: 'warn', title: `${spec.label} image not downloaded`, hint: `Download the ${spec.label} Google Play image (about ${spec.approx}).`, fix: 'deploy' });
       }
       // Residue lock file: will allow the next start to be convicted as "AVD has been occupied" and FATAL
       const avdHome = runtime.provisioner.paths().avdHome;
@@ -2442,10 +2518,16 @@ function registerIpc() {
    * Priority is given to the system ’s own “virtual platform“ (WHPX); if the DLL does not exist (old system)),
    * Back up and install and enable Google’s AEHD driver. Both ways require administrator authority.
    */
-  ipcMain.handle('provision:enableVirtualization', async () => {
+  const enableVirtualization = async () => {
     try {
       const accel = await runtime.provisioner.emulatorAccel();
       if (accel.ok) return { ok: true, already: true, accel, note: 'Hardware acceleration is available, no extra operation required' };
+      if (accel.kind === 'none') {
+        const f = await runtime.provisioner.windowsFeatures().catch(() => ({}));
+        if (f.HypervisorPlatform === 'enabled') {
+          return { ok: true, already: true, accel, note: 'Windows Hypervisor Platform is already on; acceleration is checked again once the engine is installed' };
+        }
+      }
 
       // – - - MSIX version: WHPX -- - - – – – – – – – – – – – – – – – – – – – – – – — — — — — — — — — — — — — — — — — — — — — — — — — — —
       // MSIX bag pulled up from the AppX deployment model, fixed mediumIL, which can’t be kernel-driven (AEHD)),
@@ -2516,6 +2598,12 @@ function registerIpc() {
     } catch (e) {
       return { ok: false, error: e.message };
     }
+  };
+  // "Fix all", the banner and Settings can all ask at once: one elevation, shared by every caller.
+  let virtInFlight = null;
+  ipcMain.handle('provision:enableVirtualization', () => {
+    if (!virtInFlight) virtInFlight = enableVirtualization().finally(() => { virtInFlight = null; });
+    return virtInFlight;
   });
 
   ipcMain.handle('provision:installAdb', async () => {
@@ -2897,6 +2985,7 @@ if (!gotLock) {
     // The fixed item is also an icon for Hydra Emulator.
     setAumid(APP_AUMID);
     runtime = new Runtime(APP_ROOT);
+    setInterval(() => { adoptGuestApps(); }, ADOPT_EVERY_MS).unref?.();
     // Starts with a line of traces: the user sends the app.log to see the version and the data directory.
     appLog(`start v${app.getVersion()} data=${store.DATA_DIR} pid=${process.pid}`);
 

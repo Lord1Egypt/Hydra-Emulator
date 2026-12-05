@@ -78,7 +78,7 @@ function friendlyInstallError(raw) {
     INSTALL_FAILED_UPDATE_INCOMPATIBLE: 'Install failed: the signature does not match the installed version; uninstall the old version first.',
     INSTALL_FAILED_DEPRECATED_SDK_VERSION:
       'Install failed: this app targets a very old Android version (targetSdk too low), '
-      + 'which Android 14 blocks by default. Hydra Emulator will retry with the official bypass flag.',
+      + 'which Android 14 and later block by default. Hydra Emulator will retry with the official bypass flag.',
     INSTALL_FAILED_TEST_ONLY: 'Install failed: this is a test-only package; retrying with the test-package flag.',
     INSTALL_FAILED_MISSING_SHARED_LIBRARY: 'Install failed: a device feature the app depends on (such as a vendor library) is missing from this runtime.',
     INSTALL_FAILED_USER_RESTRICTION: 'Install failed: the system restricts installs; restart the runtime and retry.',
@@ -94,7 +94,7 @@ function friendlyLaunchError(raw, pkg) {
   const t = String(raw || '');
   if (/DoBadTrampoline|libndk_translation|houdini|SIGABRT.*arm/i.test(t)) {
     return `${pkg || 'the app'} crashed after launch: the ARM translation layer is incompatible with this app's signal handling. `
-      + 'Hydra Emulator will switch to an Android 14 compatible image and retry.';
+      + 'Hydra Emulator will switch to the Google Play compatible image and retry.';
   }
   if (/UnsatisfiedLinkError|dlopen failed|couldn't find "lib|\.so.*not found/i.test(t)) {
     return `${pkg || 'the app'} crashed after launch: missing native device library (the app may only ship an ARM build). `

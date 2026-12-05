@@ -119,7 +119,12 @@ const DEFAULT_SETTINGS = {
     deployFailedAt: 0,       // Last time stamp for automatic deployment failed (0 = no failure). No automatic re-entry in 30 minutes after failure.
     // Full package for light copy running: Default download from this item GitHub Release (same source as Software Update)),
     // If you can’t get it back automatically, you can download the dl.google.com groupware. You can replace it with a self-made mirror address.
-    preferGithubRuntime: true,
+    // Off: Google's Android images are not republished by Hydra, so the runtime comes from dl.google.com.
+    preferGithubRuntime: false,
+    // KernelSU root (ramdisk patch + KernelSU manager app), Android 14 and 17.
+    kernelsu: true,
+    // Android version: '17' (Android 17, API 37) or '14' (Android 14, API 34). Each has its own AVD.
+    androidVersion: '17',
     runtimePackUrl: '',
     // GitHub Accelerator Prefix (optional). GitHub Releases, a direct link within the country, is often only a few dozen kB/s,
     // Fill in https://ghfast.top/ The mirror prefix can turn down requests.
