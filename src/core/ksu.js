@@ -86,10 +86,17 @@ function decompress(buf) {
 
 const pad4 = (n) => (4 - (n % 4)) % 4;
 
+/**
+ * Entries of every archive in buf. Emulator ramdisks are several archives back to back (the
+ * generic ramdisk, then the vendor ramdisk with fstab.ranchu and lib/modules), separated by
+ * zero padding; the kernel unpacks them all, so all of them must survive the patch.
+ */
 function parseCpio(buf) {
   const entries = [];
   let off = 0;
   for (;;) {
+    while (off < buf.length && buf[off] === 0) off++;
+    if (off >= buf.length) break;
     if (buf.subarray(off, off + 6).toString('latin1') !== '070701') throw new Error(`bad cpio header at ${off}`);
     const field = (k) => parseInt(buf.toString('latin1', off + 6 + k * 8, off + 14 + k * 8), 16);
     const mode = field(1);
@@ -98,7 +105,7 @@ function parseCpio(buf) {
     const nameStart = off + 110;
     const name = buf.toString('utf8', nameStart, nameStart + nameSize - 1);
     const dataStart = nameStart + nameSize + pad4(110 + nameSize);
-    if (name === 'TRAILER!!!') break;
+    if (name === 'TRAILER!!!') { off = dataStart + fileSize + pad4(fileSize); continue; }
     entries.push({
       name, mode,
       uid: field(2), gid: field(3), nlink: field(4), mtime: field(5),

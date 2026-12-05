@@ -616,6 +616,9 @@ class EmulatorEngine {
       ANDROID_EMULATOR_HOME: avdHome,
       ANDROID_ADB_SERVER_PORT: adbPort,
       ANDROID_EMULATOR_USE_SYSTEM_LIBS: '',
+      // Hydra sizes RAM and CPUs to the host itself. Without this the emulator opens a modal
+      // "Compatibility Warnings" dialog (Android 17 suggests 16 GB host RAM) that stalls an unattended boot.
+      ANDROID_EMU_SKIP_SYSTEM_CHECKS: '1',
       ...(plan.accel === 'off' ? { ANDROID_I_WANT_MY_TCG: 'yes' } : {}),
       // Environmental variables driving the declaration: release only ANDROID_/QEMU_/LIBGL_/MESA_/EMUGL_ prefix (see Drivers.js))
       ...((this._driverEffect && this._driverEffect.env) || {}),

@@ -58,6 +58,15 @@ test('cpio round trip keeps names, modes and data', () => {
   assert.deepEqual(back.map((e) => [e.name, e.mode, e.data.toString()]), stockEntries().map((e) => [e.name, e.mode, e.data.toString()]));
 });
 
+test('back-to-back archives (generic + vendor ramdisk) are all kept', () => {
+  const vendor = [{ name: 'fstab.ranchu', mode: REG | 0o644, data: Buffer.from('/dev/block/vda') }];
+  const joined = Buffer.concat([ksu.writeCpio(stockEntries()), Buffer.alloc(400), ksu.writeCpio(vendor)]);
+  const out = ksu.patchRamdisk(zlib.gzipSync(joined), Buffer.from('K'), Buffer.from('M'));
+  const names = ksu.parseCpio(ksu.decompress(out).data).map((e) => e.name);
+  assert.ok(names.includes('fstab.ranchu'), names.join(' '));
+  assert.ok(names.includes('init.real') && names.includes('system/bin/x'));
+});
+
 test('gzip and lz4-legacy ramdisks decompress to the same cpio', () => {
   const cpio = ksu.writeCpio(stockEntries());
   assert.ok(ksu.decompress(zlib.gzipSync(cpio)).data.equals(cpio));
@@ -118,6 +127,7 @@ if (real) {
     const a = ksu.parseCpio(ksu.decompress(stock).data);
     const b = ksu.parseCpio(ksu.decompress(out).data);
     assert.equal(b.length, a.length + 2);
+    assert.ok(a.some((e) => /(^|\/)fstab\./.test(e.name)), 'the vendor ramdisk (fstab) must be parsed too');
     for (const e of a) {
       const f = b.find((x) => x.name === (e.name === 'init' ? 'init.real' : e.name));
       assert.ok(f && f.mode === e.mode && f.data.equals(e.data), `entry changed: ${e.name}`);
