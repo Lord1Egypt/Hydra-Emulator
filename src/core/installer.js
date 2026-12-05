@@ -523,6 +523,11 @@ class Installer {
       err.needsSetup = rt.needsSetup;
       throw err;
     }
+    if (pkg === require('./ksu').MANAGER_PACKAGE && this.runtime.kernelSuManagerReady) {
+      onLog('Installing the KernelSU app…');
+      await this.runtime.kernelSuManagerReady();
+      onMark('kernelsu manager ready');
+    }
     // Resolution must be modified before pulling up the application to avoid wm size triggering configuration changes to re-establish a startup active
     if (beforeStart) {
       const replaced = await beforeStart(rt).catch((e) => { onLog(`Show fit to skip: ${e.message}`); return null; });

@@ -815,11 +815,17 @@ class Runtime {
     }
   }
 
+  /** Resolves when the KernelSU manager install started by prepare() has finished. */
+  kernelSuManagerReady() {
+    return this._ksuManagerPromise || Promise.resolve();
+  }
+
   async prepare(client) {
     if (!this._freeformReady) {
       try { this._freeformReady = await client.ensureFreeform(); } catch (_) { /* ignore */ }
     }
-    this._ensureKernelSuManager(client).catch(() => {});
+    // Not awaited: other apps start without waiting; opening KernelSU itself waits (kernelSuManagerReady).
+    this._ksuManagerPromise = this._ensureKernelSuManager(client).catch(() => {});
     await this._ensureSystemLocale(client);
     this.startWatchdog();
   }
