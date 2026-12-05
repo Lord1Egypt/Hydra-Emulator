@@ -783,8 +783,12 @@ function copyDirContents(src, dest) {
  *   Both used to be ok:false, UI can only say "not open," and the user has no idea that he has called it off.
  */
 function enableWindowsFeature(feature) {
+  const features = [].concat(feature);
   return new Promise((resolve) => {
-    const inner = `Enable-WindowsOptionalFeature -Online -FeatureName '${feature}' -NoRestart -All`;
+    // One elevated PowerShell for every feature; a feature that is already on is skipped.
+    const list = features.map((f) => `'${f}'`).join(',');
+    const inner = `foreach ($f in @(${list})) { if ((Get-WindowsOptionalFeature -Online -FeatureName $f).State -ne 'Enabled') `
+      + '{ Enable-WindowsOptionalFeature -Online -FeatureName $f -NoRestart -All | Out-Null } }';
     const ps = `try { $p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru `
       + `-ArgumentList @('-NoProfile','-NonInteractive','-Command',${JSON.stringify(inner)}); exit $p.ExitCode } `
       + 'catch { exit 1223 }';
@@ -811,12 +815,8 @@ function enableWindowsFeature(feature) {
  * It'll just keep the machine that really needs to be opened out the door.
  */
 async function enableWhpxFeatures() {
-  const steps = [];
-  for (const f of ['HypervisorPlatform', 'VirtualMachinePlatform']) {
-    // eslint-disable-next-line no-await-in-loop
-    steps.push(await enableWindowsFeature(f));
-  }
-  return { ok: steps.some((s) => s.ok), cancelled: steps.every((s) => s.cancelled), steps };
+  const r = await enableWindowsFeature(['HypervisorPlatform', 'VirtualMachinePlatform']);
+  return { ok: r.ok, cancelled: !!r.cancelled, steps: [r] };
 }
 
 /** Manual guide for shop editions: MSIX bag fix mediumIL, which is usually not available */
@@ -2100,6 +2100,12 @@ function registerIpc() {
         });
       }
       accel = await runtime.provisioner.emulatorAccel().catch(() => ({ ok: false }));
+      // Without the emulator, acceleration cannot be tested yet: read the Windows feature instead,
+      // so a PC that already has the Hypervisor Platform is not sent through an elevation it does not need.
+      if (!accel.ok && accel.kind === 'none') {
+        const f = await runtime.provisioner.windowsFeatures().catch(() => ({}));
+        if (f.HypervisorPlatform === 'enabled') accel = { ok: true, kind: 'whpx', pending: true, note: 'Windows Hypervisor Platform is on; checked again after the engine is installed' };
+      }
       if (!accel.ok) {
         // The store and installation paths are completely different. The hint must be written separately.:
         //   - The store (MSIX) version cannot be kernel-driven, and usually does not get a manager’s authorization.
@@ -2149,7 +2155,8 @@ function registerIpc() {
         issues.push({ code: 'emulator', severity: 'error', title: 'Engine not installed while running', hint: 'We need to deploy the running engine first (approximately 440 MB).', fix: 'deploy' });
       }
       if (!env.sysimg || !env.sysimg.ok) {
-        issues.push({ code: 'sysimg', severity: 'warn', title: 'system image not ready', hint: 'Reload the Android system image (approximately 1.5 GB).', fix: 'deploy' });
+        const spec = require('./core/provision').ANDROID_IMAGES[require('./core/provision').androidVersion()];
+        issues.push({ code: 'sysimg', severity: 'warn', title: `${spec.label} image not downloaded`, hint: `Download the ${spec.label} Google Play image (about ${spec.approx}).`, fix: 'deploy' });
       }
       // Residue lock file: will allow the next start to be convicted as "AVD has been occupied" and FATAL
       const avdHome = runtime.provisioner.paths().avdHome;
@@ -2500,10 +2507,16 @@ function registerIpc() {
    * Priority is given to the system ’s own “virtual platform“ (WHPX); if the DLL does not exist (old system)),
    * Back up and install and enable Google’s AEHD driver. Both ways require administrator authority.
    */
-  ipcMain.handle('provision:enableVirtualization', async () => {
+  const enableVirtualization = async () => {
     try {
       const accel = await runtime.provisioner.emulatorAccel();
       if (accel.ok) return { ok: true, already: true, accel, note: 'Hardware acceleration is available, no extra operation required' };
+      if (accel.kind === 'none') {
+        const f = await runtime.provisioner.windowsFeatures().catch(() => ({}));
+        if (f.HypervisorPlatform === 'enabled') {
+          return { ok: true, already: true, accel, note: 'Windows Hypervisor Platform is already on; acceleration is checked again once the engine is installed' };
+        }
+      }
 
       // – - - MSIX version: WHPX -- - - – – – – – – – – – – – – – – – – – – – – – – — — — — — — — — — — — — — — — — — — — — — — — — — — —
       // MSIX bag pulled up from the AppX deployment model, fixed mediumIL, which can’t be kernel-driven (AEHD)),
@@ -2574,6 +2587,12 @@ function registerIpc() {
     } catch (e) {
       return { ok: false, error: e.message };
     }
+  };
+  // "Fix all", the banner and Settings can all ask at once: one elevation, shared by every caller.
+  let virtInFlight = null;
+  ipcMain.handle('provision:enableVirtualization', () => {
+    if (!virtInFlight) virtInFlight = enableVirtualization().finally(() => { virtInFlight = null; });
+    return virtInFlight;
   });
 
   ipcMain.handle('provision:installAdb', async () => {

@@ -1015,6 +1015,25 @@ class Provisioner {
    * Hardware acceleration.
    * Emulator supports two kinds of accelerations on Windows: WHPX (system function, need to restart) and AEHD (Google home-driven, full and ready).
    */
+  /**
+   * State of Windows optional features without elevation (Win32_OptionalFeature; InstallState
+   * 1 = enabled, 2 = disabled). Returns { HypervisorPlatform: 'enabled'|'disabled'|'unknown', ... }.
+   */
+  async windowsFeatures(names = ['HypervisorPlatform', 'VirtualMachinePlatform']) {
+    if (process.platform !== 'win32') return Object.fromEntries(names.map((n) => [n, 'unknown']));
+    if (this._cache.features && Date.now() - this._cache.featuresAt < 60000) return this._cache.features;
+    const filter = names.map((n) => `Name='${n}'`).join(' or ');
+    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_OptionalFeature -Filter "${filter}" | ForEach-Object { "$($_.Name)=$($_.InstallState)" }`], { timeout: 20000 });
+    const out = Object.fromEntries(names.map((n) => [n, 'unknown']));
+    for (const m of String(r.stdout || '').matchAll(/^(\w[\w-]*)=(\d+)/gm)) {
+      out[m[1]] = m[2] === '1' ? 'enabled' : m[2] === '2' ? 'disabled' : 'unknown';
+    }
+    this._cache.features = out;
+    this._cache.featuresAt = Date.now();
+    return out;
+  }
+
   async emulatorAccel() {
     // The status round is done every few seconds, and -accel-check, to pull up an emulator process, must be cached
     if (this._cache.accel && this._cache.accelAt && Date.now() - this._cache.accelAt < 30000) {

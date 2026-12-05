@@ -960,9 +960,11 @@ function renderDrivers(r) {
   const errors = (r && r.errors) || [];
   const onCount = drivers.filter((d) => d.enabled && d.matched).length;
   if (sum) {
-    const accel = host.accel === 'none' ? 'No hardware acceleration' : (host.accel || 'Unknown');
+    // Acceleration is tested with the emulator: without it, "none" only means "not checked yet".
+    const accel = !host.emulatorVersion ? 'Acceleration not checked yet'
+      : host.accel === 'none' ? 'No hardware acceleration' : (host.accel || 'Unknown');
     sum.textContent = `Host: ${host.platform || ''}/${host.arch || ''} · GPU: ${host.gpuVendor || 'Unknown'} · ${accel}`
-      + ` · Emulator ${host.emulatorVersion || 'unknown'} · Profiles: ${drivers.length} available, ${onCount} active.`
+      + ` · Emulator ${host.emulatorVersion || 'not downloaded yet'} · Profiles: ${drivers.length} available, ${onCount} active.`
       + (errors.length ? ` ${errors.length} Failed to load a file (see below).` : '');
   }
   list.textContent = '';
