@@ -646,6 +646,11 @@ body {
 }
 .runtime-actions { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
 .inline-note { font-size: 11.5px; color: var(--faint); }
+.check-list { list-style: none; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 12px; max-height: 260px; overflow: auto; }
+.check-list li { padding: 2px 0; color: var(--muted); word-break: break-word; }
+.check-list li.ok strong { color: var(--brand); }
+.check-list li.warn strong { color: #c58a00; }
+.check-list li.error strong, .check-list li.error { color: var(--danger); }
 
 /* Self-check counter in the status bar: the main window no longer shows a large banner; issues appear only in the footer, click to open Settings */
 .status-chip {

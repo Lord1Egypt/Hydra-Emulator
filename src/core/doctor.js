@@ -513,6 +513,25 @@ const RULES = [
 ];
 
 /** Translating logs into {code,title,hint} for UI display and auto-test decision-making */
+/** The guest kernel panicked (seen on the -show-kernel console). */
+function guestPanicDiagnosis(panic) {
+  const ctx = (panic && panic.context || []).join('\n');
+  const fstab = /failed to read default fstab|FirstStageMount not available/.test(ctx);
+  const ksu = /ksuinit|KernelSU/.test(ctx);
+  return {
+    code: 'GUEST_PANIC',
+    title: 'Android kernel panic during boot',
+    hint: fstab
+      ? 'First-stage init could not find the fstab in the ramdisk. The Android image ramdisk is damaged or was patched incompletely.'
+      : ksu
+        ? 'The panic happened right after KernelSU started. Hydra turns KernelSU root off and boots the stock ramdisk.'
+        : `The Android kernel stopped during boot${panic && panic.line ? ` (${panic.line.replace(/^\[[^\]]*\]\s*/, '')})` : ''}. Full log: logs/kernel.log.`,
+    detail: panic ? panic.line : '',
+    kernelSu: ksu,
+    kernelLog: panic ? panic.kernelLog : '',
+  };
+}
+
 function diagnose(lines) {
   const text = (Array.isArray(lines) ? lines.join('\n') : String(lines || '')).slice(-24000);
   for (const r of RULES) {
@@ -596,5 +615,5 @@ module.exports = {
   versionNumbers, gpuCandidates, detectGpuVendor, chooseProfile, planVariants,
   overridesFromSettings, autoProfile,
   freePortPair, freeAdbPort, snapshotKey, imageIdentity,
-  diagnose, describeProfile, writeReport, vcRedistOk,
+  diagnose, guestPanicDiagnosis, describeProfile, writeReport, vcRedistOk,
 };

@@ -1810,7 +1810,7 @@ function bindSettings() {
     }
   });
   $('setKernelSu').addEventListener('change', async (e) => {
-    await save({ runtime: { kernelsu: e.target.checked } });
+    await save({ runtime: { kernelsu: e.target.checked, kernelsuAutoDisabled: null } });
     toast({ title: e.target.checked ? 'KernelSU root on' : 'KernelSU root off', body: 'Applies the next time Android starts.', type: 'info' });
   });
   $('setCompat').addEventListener('change', async (e) => {
@@ -1911,6 +1911,37 @@ function bindSettings() {
       body: r && r.fixed && r.fixed.length ? r.fixed.join(', ') : 'Desktop and start menu entry normal',
       type: 'ok',
     });
+  });
+
+  $('btnFullCheck').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const list = $('fullCheckList');
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    try {
+      const r = await api.fullCheck();
+      list.replaceChildren(...[...r.preflight, ...r.health].map((c) => {
+        const li = document.createElement('li');
+        li.className = c.ok ? 'ok' : c.level;
+        const head = document.createElement('strong');
+        head.textContent = `${c.ok ? '✓' : c.level === 'warn' ? '!' : '✗'} ${c.id}`;
+        const detail = document.createElement('span');
+        detail.textContent = ` ${c.detail}${!c.ok && c.hint ? ` → ${c.hint}` : ''}`;
+        li.append(head, detail);
+        return li;
+      }));
+      list.hidden = false;
+      toast({
+        title: r.errors ? `${r.errors} problem(s) found` : 'All checks passed',
+        body: `${r.warnings} warning(s)${r.androidChecked ? '' : ' · Android not running: start an app to also check inside Android'}`,
+        type: r.errors ? 'error' : 'ok',
+      });
+    } catch (err) {
+      toast({ title: 'Check failed', body: err.message, type: 'error' });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run Full Check';
+    }
   });
 
   $('btnDiagnostics').addEventListener('click', async () => {

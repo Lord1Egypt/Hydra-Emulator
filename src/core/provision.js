@@ -6,6 +6,7 @@
  * All running files are on %APPDATA %\hydra\runtime Now, make sure you can write it at any installation.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const { spawn, execFile } = require('child_process');
@@ -1280,9 +1281,58 @@ class Provisioner {
       modules: { [kmi]: await this._kernelSuFile(mod, onProgress) },
     };
     await this.kernelSuManagerApk(onProgress);
-    onProgress({ stage: 'extract', message: 'Adding KernelSU root to Android 17…' });
+    onProgress({ stage: 'extract', message: `Adding KernelSU root to ${sysimgSpec().label}…` });
     const r = ksu.patchImage(info.dir, files);
     return { ok: true, kmi: r.kmi };
+  }
+
+  /**
+   * Checks that need no running Android: runtime pieces present, emulator new enough for the
+   * image, ramdisk sound, KernelSU state matching the setting, acceleration and memory.
+   * Returns [{ id, ok, level: 'error'|'warn'|'info', detail, hint }].
+   */
+  async preflight() {
+    const checks = [];
+    const add = (id, ok, detail, hint = '', level = ok ? 'info' : 'error') => checks.push({ id, ok, level, detail, hint });
+    const spec = sysimgSpec();
+    const p = this.paths();
+    add('runtime.adb', fs.existsSync(p.adbExe), p.adbExe, 'Run Auto Setup to download the runtime.');
+    add('runtime.emulator', fs.existsSync(p.emulatorExe), p.emulatorExe, 'Run Auto Setup to download the runtime.');
+    const info = this.playImageInfo();
+    add('image.present', !!info.ok, info.ok ? `${spec.label} at ${info.dir}${info.compressed ? ' (compressed, expands on first start)' : ''}` : `${spec.label} image not downloaded`,
+      'Settings → General & Installation → Download Image.');
+    if (info.ok && !info.compressed) {
+      let need = '';
+      try {
+        const props = fs.readFileSync(path.join(info.dir, 'source.properties'), 'utf8');
+        need = (/Pkg\.Dependencies=.*emulator#([\d.]+)/.exec(props) || [])[1] || '';
+      } catch (_) { /* old images carry no dependency */ }
+      const ver = await this.emulatorVersion().catch(() => null);
+      const have = ver && ver.ok ? ver.version : '';
+      if (need) {
+        const cmp = (a, b) => {
+          const x = a.split('.').map(Number); const y = b.split('.').map(Number);
+          for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); }
+          return 0;
+        };
+        add('emulator.version', !!have && cmp(have, need) >= 0, `emulator ${have || 'unknown'}, image needs ${need} or newer`,
+          'Reinstall the runtime engine under Settings → Runtime so a newer emulator is downloaded.');
+      }
+      const img = ksu.inspectImage(info.dir);
+      add('image.ramdisk', img.ok, img.ok ? `${img.entries} ramdisk entries, kernel ${img.kmi || 'unknown'}${img.rooted ? ', KernelSU patched' : ''}` : img.problems.join('; '),
+        img.rooted ? 'Turn KernelSU Root off and on again to rebuild the patch from the stock ramdisk.' : 'Delete the image and download it again.');
+      const want = store.getSettings().runtime.kernelsu !== false;
+      add('kernelsu.state', true, want === img.rooted ? `KernelSU ${want ? 'on' : 'off'}` : `KernelSU setting is ${want ? 'on' : 'off'}; the image is applied at the next start`, '', 'info');
+      if (want && !ksu.KMI_MODULES[img.kmi]) add('kernelsu.module', false, `no KernelSU module for kernel ${img.kmi}`, 'Turn KernelSU Root off for this Android version.', 'warn');
+    }
+    const auto = store.getSettings().runtime.kernelsuAutoDisabled;
+    if (auto) add('kernelsu.autodisabled', false, `KernelSU was turned off on ${auto.at} after a boot failure: ${auto.reason}`, `Kernel log: ${auto.kernelLog || 'logs/kernel.log'}`, 'warn');
+    const accel = await this.emulatorAccel().catch(() => ({ ok: false }));
+    add('host.accel', !!accel.ok, accel.ok ? `hardware acceleration ${accel.kind || 'available'}` : 'no hardware acceleration: Android runs in slow software emulation',
+      'Enable Windows Hypervisor Platform (Windows features) or install the AEHD driver, then restart.', accel.ok ? 'info' : 'warn');
+    const freeMB = Math.round(os.freemem() / 1048576);
+    add('host.memory', freeMB >= 3072, `${freeMB} MB free of ${Math.round(os.totalmem() / 1048576)} MB`, 'Close other programs: Android needs about 3 GB free.', freeMB >= 3072 ? 'info' : 'warn');
+    return checks;
   }
 
   /** Remove KernelSU from the image (stock ramdisk back). */

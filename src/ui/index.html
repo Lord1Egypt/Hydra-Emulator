@@ -244,10 +244,12 @@
           <span class="sub">System images are shared machine-wide; user data is saved in differential layers. Old images, expired snapshots, and log files are reclaimable. Logs roll over automatically.</span>
         </div>
         <div class="runtime-actions">
+          <button class="btn ghost sm" id="btnFullCheck" title="Check the runtime, the Android image, KernelSU, Google Play, ARM translation, the network and the kernel log">Run Full Check</button>
           <button class="btn ghost sm" id="btnDiagnostics">Export Diagnostics Report</button>
           <button class="btn ghost sm" id="btnRebuildShortcuts">Rebuild Shortcuts</button>
           <span class="inline-note">Diagnostic reports help troubleshoot issues; rebuild regenerates Desktop and Start Menu entries.</span>
         </div>
+        <ul class="check-list" id="fullCheckList" hidden></ul>
         <div class="field switch-field">
           <div>
             <label>Start Automatically with Windows (Recommended)</label>

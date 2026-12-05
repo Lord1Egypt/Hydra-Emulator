@@ -194,11 +194,37 @@ function unpatchImage(imageDir) {
   if (fs.existsSync(stock)) fs.copyFileSync(stock, ramdisk);
 }
 
+/**
+ * Pre-boot check of an image folder: everything the kernel and first-stage init need from the
+ * ramdisk, and for a rooted image, everything KernelSU needs. Returns { ok, rooted, kmi, problems }.
+ * A problem found here would otherwise surface as a kernel panic in a reboot loop.
+ */
+function inspectImage(imageDir, modules = KMI_MODULES) {
+  const problems = [];
+  const ramdisk = path.join(imageDir, 'ramdisk.img');
+  let kmi = null;
+  try { kmi = kernelKmi(fs.readFileSync(path.join(imageDir, 'kernel-ranchu'))); } catch (e) { problems.push(`kernel-ranchu unreadable: ${e.message}`); }
+  let entries = [];
+  try { entries = parseCpio(decompress(fs.readFileSync(ramdisk)).data); } catch (e) { problems.push(`ramdisk.img unreadable: ${e.message}`); }
+  const names = new Set(entries.map((e) => e.name));
+  const rooted = names.has('kernelsu.ko');
+  if (entries.length) {
+    if (!names.has('init')) problems.push('ramdisk has no /init');
+    if (![...names].some((n) => /(^|\/)fstab\./.test(n))) problems.push('ramdisk has no fstab: first-stage init cannot mount partitions');
+  }
+  if (rooted) {
+    if (!names.has('init.real')) problems.push('KernelSU ramdisk has no /init.real (original init)');
+    if (!fs.existsSync(`${ramdisk}.stock`)) problems.push('ramdisk.img.stock (original ramdisk) is missing');
+    if (!kmi || !modules[kmi]) problems.push(`no KernelSU module for kernel ${kmi || 'unknown'}`);
+  }
+  return { ok: problems.length === 0, rooted, kmi, entries: entries.length, problems };
+}
+
 function imageIsRooted(imageDir) {
   try { return isPatched(fs.readFileSync(path.join(imageDir, 'ramdisk.img'))); } catch (_) { return false; }
 }
 
 module.exports = {
   KSU_VERSION, KSU_BASE, KSU_FILES, KMI_MODULES, MANAGER_PACKAGE,
-  decompress, parseCpio, writeCpio, kernelKmi, patchRamdisk, patchImage, unpatchImage, imageIsRooted, isPatched, sha256,
+  decompress, parseCpio, writeCpio, kernelKmi, patchRamdisk, patchImage, unpatchImage, imageIsRooted, inspectImage, isPatched, sha256,
 };

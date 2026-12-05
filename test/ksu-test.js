@@ -118,6 +118,26 @@ test('patchImage keeps the stock ramdisk and unpatchImage restores it', () => {
   }
 });
 
+test('inspectImage flags a rooted ramdisk that lost the vendor half (fstab)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hydra-ksu-'));
+  try {
+    const vendor = [{ name: 'first_stage_ramdisk/fstab.ranchu', mode: REG | 0o644, data: Buffer.from('x') }];
+    const stock = zlib.gzipSync(Buffer.concat([ksu.writeCpio(stockEntries()), ksu.writeCpio(vendor)]));
+    fs.writeFileSync(path.join(dir, 'kernel-ranchu'), fakeKernel('6.12.1-android16-6-x'));
+    fs.writeFileSync(path.join(dir, 'ramdisk.img'), stock);
+    fs.writeFileSync(path.join(dir, 'ramdisk.img.stock'), stock);
+    assert.deepEqual(ksu.inspectImage(dir).problems, []);
+    // What the first-archive-only patch produced: KernelSU files present, fstab gone.
+    const broken = ksu.writeCpio([...stockEntries().map((e) => (e.name === 'init' ? { ...e, name: 'init.real' } : e)),
+      { name: 'init', mode: REG | 0o755, data: Buffer.from('K') }, { name: 'kernelsu.ko', mode: REG | 0o755, data: Buffer.from('M') }]);
+    fs.writeFileSync(path.join(dir, 'ramdisk.img'), zlib.gzipSync(broken));
+    const r = ksu.inspectImage(dir);
+    assert.ok(r.rooted && !r.ok && r.problems.some((p) => /fstab/.test(p)), JSON.stringify(r));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const real = process.env.HYDRA_TEST_IMAGE;
 if (real) {
   test(`real image ${real}: Android 17 kernel is android16-6.12 and the ramdisk patches cleanly`, () => {

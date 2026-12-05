@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('hydra', {
   runtimeLog: () => invoke('runtime:log'),
   doctorProfile: () => invoke('doctor:profile'),
   doctorReport: () => invoke('doctor:report'),
+  fullCheck: () => invoke('doctor:fullCheck'),
   vcRedist: () => invoke('runtime:vcRedist'),
   installVcRedist: () => invoke('runtime:installVcRedist'),
   runtimeUsage: () => invoke('runtime:usage'),

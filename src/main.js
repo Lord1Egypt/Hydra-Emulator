@@ -2068,6 +2068,7 @@ function registerIpc() {
     return { profile: p, text: doctor.describeProfile(p) };
   });
 
+  ipcMain.handle('doctor:fullCheck', async () => runtime.fullCheck());
   ipcMain.handle('doctor:report', async () => {
     const r = await runtime.diagnostics();
     shell.showItemInFolder(r.file);
