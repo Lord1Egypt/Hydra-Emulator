@@ -1156,9 +1156,12 @@ const adoptFailed = new Map();   // package -> time of last failure, retried aft
 let adoptRunning = false;
 
 async function adoptGuestApps() {
-  if (adoptRunning || installBusy || !installer || !runtime || !runtime.vmRunning) return;
+  if (adoptRunning || installBusy || !installer || !runtime) return;
   adoptRunning = true;
   try {
+    // Only when Android is already up: vmRunning misses an emulator Hydra took over from an earlier
+    // session, and ensure() alone would boot Android.
+    if (!runtime.vmRunning && !(await runtime.client().isOnline().catch(() => false))) return;
     const rt = await runtime.ensure();
     if (!rt.ok) return;
     const known = new Set(store.getApps().map((a) => a.package));
