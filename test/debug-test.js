@@ -75,5 +75,34 @@ test('the emulator is started with the kernel console and without the RAM warnin
   assert.equal(emu.env('C:/rt').ANDROID_EMU_SKIP_SYSTEM_CHECKS, '1');
 });
 
-console.log(`\n Result: ${passed} Through, ${failed}  Failed \n`);
-process.exit(failed ? 1 : 0);
+(async () => {
+  // A fake emulator console: answers "avd path" with the folder it was told to report.
+  const net = require('net');
+  const { Runtime } = require('../src/core/engine');
+  const rt = new Runtime(path.join(__dirname, '..'));
+  const ourAvd = path.join(rt.provisioner.paths().avdHome, 'hydra.avd');
+  const consoleReporting = (avdPath) => new Promise((resolve) => {
+    const srv = net.createServer((sock) => {
+      sock.write('Android Console: type \'help\' for a list of commands\r\nOK\r\n');
+      sock.on('data', (d) => {
+        if (/^auth /.test(String(d))) sock.write('OK\r\n');
+        else if (/^avd path/.test(String(d))) sock.write(`${avdPath}\r\nOK\r\n`);
+      });
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+  for (const [label, reported, expect] of [['its own AVD', ourAvd, true], ['another profile\'s AVD', path.join(os.tmpdir(), 'other', 'hydra.avd'), false]]) {
+    // eslint-disable-next-line no-await-in-loop
+    const srv = await consoleReporting(reported);
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const ours = await rt.isOurEmulator(srv.address().port);
+      test(`an emulator running ${label} is ${expect ? 'reused' : 'left alone'}`, () => assert.equal(ours, expect));
+    } finally { srv.close(); }
+  }
+  const closed = await rt.isOurEmulator(1);
+  test('a port with no emulator console is not ours', () => assert.equal(closed, false));
+
+  console.log(`\n Result: ${passed} Through, ${failed}  Failed \n`);
+  process.exit(failed ? 1 : 0);
+})();

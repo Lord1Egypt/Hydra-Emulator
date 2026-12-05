@@ -11,10 +11,11 @@ const { spawn, execFile } = require('child_process');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
 const { Provisioner } = require('./provision');
-const { EmulatorEngine } = require('./emulator');
+const { EmulatorEngine, AVD_NAME } = require('./emulator');
 const doctor = require('./doctor');
 const container = require('./container');
 const backends = require('./backends');
@@ -23,6 +24,40 @@ const LOG_DIR = path.join(store.DATA_DIR, 'logs');
 const MONITOR_PORT = 5556;
 const EMU_PORT = 5554;
 const EMU_SERIAL = `emulator-${EMU_PORT}`;
+
+/**
+ * Ask the emulator console on port which AVD folder it runs ("avd path"). Returns '' when the
+ * console does not answer. The token is the one the emulator writes for console authentication.
+ */
+function consoleAvdPath(port, tokenFiles, timeout = 4000) {
+  let token = '';
+  for (const f of tokenFiles) {
+    try { token = fs.readFileSync(f, 'utf8').trim(); if (token) break; } catch (_) { /* next */ }
+  }
+  return new Promise((resolve) => {
+    let buf = '';
+    let stage = 0;
+    const done = (v) => { try { sock.destroy(); } catch (_) { /* ignore */ } resolve(v); };
+    const sock = net.connect({ host: '127.0.0.1', port });
+    sock.setTimeout(timeout, () => done(''));
+    sock.on('error', () => done(''));
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      if (stage === 0 && /OK\r?\n/.test(buf)) {
+        stage = 1; buf = '';
+        sock.write(token ? `auth ${token}\r\n` : 'avd path\r\n');
+        if (!token) stage = 2;
+      } else if (stage === 1 && /OK\r?\n|KO/.test(buf)) {
+        if (/KO/.test(buf)) return done('');
+        stage = 2; buf = '';
+        sock.write('avd path\r\n');
+      } else if (stage === 2 && /OK\r?\n|KO/.test(buf)) {
+        const line = buf.split(/\r?\n/).map((l) => l.trim()).find((l) => l && l !== 'OK');
+        done(/KO/.test(buf) ? '' : (line || ''));
+      }
+    });
+  });
+}
 
 /** TCP Port is bugged.) */
 function portAlive(port, timeout = 150) {
@@ -468,6 +503,7 @@ class Runtime {
         };
       }
       this.lastActivity = Date.now();
+      this._ownCache = {};
       this.emuSerial = st.serial || this.emulator.serial;
       const client = this.client(this.emuSerial);
       await this.prepare(client);
@@ -999,6 +1035,8 @@ class Runtime {
     await this.client().exec(['kill-server'], { withSerial: false, timeout: 8000 }).catch(() => {});
 
     for (const port of alive) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!await this.isOurEmulator(port)) continue;
       const serial = `127.0.0.1:${port + 1}`;
       const c = this.client(serial);
       let booted = '';
@@ -1039,6 +1077,42 @@ class Runtime {
   }
 
   /** What process is a TCP port listening to?) */
+  /**
+   * True only for an emulator running this Hydra's own AVD. Another Hydra profile, Android Studio
+   * or any other emulator on the same ports is never reused, taken over or killed.
+   */
+  async isOurEmulator(port) {
+    const hit = this._ownCache && this._ownCache[port];
+    if (hit && Date.now() - hit.at < 30000) return hit.ours;
+    const ours = await this._isOurEmulator(port);
+    this._ownCache = { ...(this._ownCache || {}), [port]: { ours, at: Date.now() } };
+    return ours;
+  }
+
+  /** The current serial (emulator-5554 or 127.0.0.1:5555) belongs to this Hydra's emulator. */
+  async ownsCurrentDevice() {
+    const serial = this.emuSerial || '';
+    const m = /(\d+)$/.exec(serial);
+    if (!m) return false;
+    return this.isOurEmulator(Number(m[1]) - (/^emulator-/.test(serial) ? 0 : 1));
+  }
+
+  async _isOurEmulator(port) {
+    const home = this.provisioner.paths().avdHome;
+    const reported = await consoleAvdPath(port, [
+      path.join(home, '.emulator_console_auth_token'),
+      path.join(os.homedir(), '.emulator_console_auth_token'),
+    ]);
+    if (!reported) return false;
+    const norm = (p) => {
+      const abs = path.resolve(String(p).trim());
+      try { return fs.realpathSync.native(abs).toLowerCase(); } catch (_) { return abs.toLowerCase(); }
+    };
+    const ours = norm(reported) === norm(path.join(home, `${AVD_NAME}.avd`));
+    if (!ours) this.log(`emulator on port ${port} runs ${reported}, not this Hydra's AVD: left alone`);
+    return ours;
+  }
+
   async pidOnPort(port) {
     return new Promise((resolve) => {
       const { execFile } = require('child_process');
@@ -1076,7 +1150,7 @@ class Runtime {
 
   async _ensureInner({ onLog = () => {} } = {}) {
     const client = this.client();
-    if (await client.isOnline()) {
+    if (await client.isOnline() && await this.ownsCurrentDevice()) {
       /**
        * "Online" is not "workable."
        *
@@ -1109,7 +1183,12 @@ class Runtime {
     // The rest of the session is left to the rest of the process.
     try {
       const devices = await client.devices();
-      const running = devices.find((d) => /^emulator-\d+$/.test(d.serial) && d.state === 'device');
+      let running = null;
+      for (const d of devices) {
+        if (!/^emulator-\d+$/.test(d.serial) || d.state !== 'device') continue;
+        // eslint-disable-next-line no-await-in-loop
+        if (await this.isOurEmulator(Number(/(\d+)$/.exec(d.serial)[1]))) { running = d; break; }
+      }
       if (running) {
         this.emuSerial = running.serial;
         const m = /(\d+)$/.exec(running.serial);

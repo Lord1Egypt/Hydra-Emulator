@@ -1162,6 +1162,8 @@ async function adoptGuestApps() {
     // Only when Android is already up: vmRunning misses an emulator Hydra took over from an earlier
     // session, and ensure() alone would boot Android.
     if (!runtime.vmRunning && !(await runtime.client().isOnline().catch(() => false))) return;
+    // Never make shortcuts for apps of an emulator another Hydra profile or tool is running.
+    if (!(await runtime.ownsCurrentDevice().catch(() => false))) return;
     const rt = await runtime.ensure();
     if (!rt.ok) return;
     const known = new Set(store.getApps().map((a) => a.package));
