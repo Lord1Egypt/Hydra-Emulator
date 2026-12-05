@@ -11,6 +11,7 @@ const store = require('./store');
 const { parseApk } = require('./apk');
 const { ZipFile } = require('./zip');
 const { iconToIco, writeShortcut, removeShortcut, safeFileName, shortcutExt } = require('./shortcut');
+const { parsePmPaths } = require('./adb');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -264,7 +265,7 @@ class Installer {
           // It's been cut to the compatible mirrors that have failed: this time it has to be honest, not "retrying."
           const raw2 = (e2 && e2.message) || String(e2 || '');
           const err = new Error(
-            `Hydra switched to the Android 14 compatible image, but ${meta.label} still failed to install: ${raw2}. `
+            `Hydra switched to the Android 17 compatible image, but ${meta.label} still failed to install: ${raw2}. `
             + 'For help, export a diagnostic report under Settings → Diagnostics & Fixes.',
           );
           err.code = e2 && e2.code ? e2.code : 'NO_MATCHING_ABIS';
@@ -276,6 +277,15 @@ class Installer {
       }
     }
     this.runtime.touch();
+    return this.registerApp(rt, meta, filePath, bundle, onProgress, existing);
+  }
+
+  /**
+   * Record an installed package locally: icon, APK backup, launcher entry, card and shortcuts.
+   * Shared by APK installs from Hydra and by apps that appeared inside Android (Google Play).
+   */
+  async registerApp(rt, meta, filePath, bundle, onProgress = () => {}, existing = store.getApp(meta.package)) {
+    const client = rt.client;
 
     // Icons Dropboard. APK icons are a lot of WebP, nativeImage that can’t solve, leaving the rendering process decoding +
     // The branding map is the bottom of the puzzle, and I promise. Ink must have the icon.
@@ -361,7 +371,7 @@ class Installer {
 
     // Compatibility hint: only ARM primary library, x86 running with translation layer
     const warnings = [];
-    if (meta.minSdk && meta.minSdk > 34) {
+    if (meta.minSdk && meta.minSdk > 37) {
       warnings.push(`This application request, Android ${meta.minSdk}+, higher than currently running, may not be running properly.`);
     }
     if (iconFallback === 'placeholder') {
@@ -376,6 +386,26 @@ class Installer {
 
     onProgress({ stage: 'done', message: `${app.label} Install complete`, app });
     return { app, warnings, engine: rt.engine };
+  }
+
+  /**
+   * Adopt a package that was installed inside Android (for example from Google Play):
+   * pull its base APK, read label and icon from it, then register it like an APK install.
+   */
+  async adopt(rt, pkg) {
+    const out = await rt.client.shell(`pm path ${pkg}`);
+    const paths = parsePmPaths(out);
+    const base = paths.find((p) => /\/base\.apk$/.test(p)) || paths[0];
+    if (!base) throw new Error(`${pkg}: no APK path reported by Android`);
+    const tmp = path.join(os.tmpdir(), `hydra-adopt-${crypto.randomBytes(6).toString('hex')}.apk`);
+    try {
+      await rt.client.pull(base, tmp);
+      const meta = parseApk(tmp);
+      if (meta.package !== pkg) throw new Error(`${pkg}: pulled APK reports package ${meta.package}`);
+      return await this.registerApp(rt, meta, tmp, null);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
   }
 
   createShortcut(app) {

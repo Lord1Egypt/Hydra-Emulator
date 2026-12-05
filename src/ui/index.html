@@ -9,26 +9,11 @@
 </head>
 <body>
 
-<!-- Brand vector icon -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2ee6a6"/>
-      <stop offset="55%" stop-color="#12b886"/>
-      <stop offset="100%" stop-color="#0a6f47"/>
-    </linearGradient>
-  </defs>
-  <symbol id="brandMark" viewBox="0 0 48 48">
-    <rect x="1.5" y="1.5" width="45" height="45" rx="13.5" fill="url(#brandGrad)"/>
-    <rect x="1.5" y="1.5" width="45" height="45" rx="13.5" fill="none" stroke="rgba(255,255,255,.34)" stroke-width="1.4"/>
-    <path d="M18.5 14.5 35 24 18.5 33.5z" fill="#fff"/>
-  </symbol>
-</svg>
 
 <header class="titlebar">
   <div class="brand">
     <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 48 48" width="22" height="22"><use href="#brandMark"/></svg>
+      <img src="assets/logo-64.png" alt="" draggable="false">
     </div>
     <span class="brand-name">Hydra Emulator</span>
     <span class="brand-tag" id="engineTag">Runtime Disconnected</span>
@@ -99,7 +84,7 @@
   <div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcomeHi">
     <div class="welcome-hero">
       <div class="welcome-halo"></div>
-      <div class="welcome-badge"><svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><use href="#brandMark"/></svg></div>
+      <div class="welcome-badge"><img src="assets/logo-128.png" alt="" draggable="false"></div>
       <div class="welcome-hi" id="welcomeHi">Welcome</div>
       <div class="welcome-sub" id="welcomeSub">Hydra Emulator is Ready</div>
     </div>
@@ -611,7 +596,7 @@
         <div class="field">
           <label>Engine Backend</label>
           <div class="row">
-            <input id="setEngineLabel" type="text" readonly value="Hydra Standalone Runtime (QEMU + Android 14, Isolated Container)" />
+            <input id="setEngineLabel" type="text" readonly value="Hydra Standalone Runtime (QEMU + Android 17, Isolated Container)" />
           </div>
           <span class="sub">Runs an independent, self-contained Android runtime environment with zero dependency on third-party emulators.</span>
         </div>
@@ -646,8 +631,15 @@
         </div>
         <div class="field switch-field">
           <div>
+            <label>KernelSU Root</label>
+            <span class="sub">Root Android 17 with KernelSU and install the KernelSU manager app. Applies on the next start of Android.</span>
+          </div>
+          <input type="checkbox" id="setKernelSu" class="switch" />
+        </div>
+        <div class="field switch-field">
+          <div>
             <label>Universal Compatibility Image</label>
-            <span class="sub">Android 14 image supporting both x86_64 native and ARM translation binaries.</span>
+            <span class="sub">Android 17 with Google Play, running x86_64 apps natively and ARM apps through translation.</span>
           </div>
           <input type="checkbox" id="setCompat" class="switch" />
         </div>

@@ -240,7 +240,7 @@ async function refreshStatus() {
       tag.className = 'brand-tag';
     } else if (s.needsSetup === 'sysimg') {
       dot.className = 'dot err';
-      text.textContent = 'Android 14 image is missing. Use Settings → General & Installation to download it.';
+      text.textContent = 'Android 17 image is missing. Use Settings → General & Installation to download it.';
       tag.textContent = 'Image required';
       tag.className = 'brand-tag';
     } else if (s.needsSetup === 'emulator') {
@@ -512,7 +512,7 @@ function friendlyInstallErrorText(msg) {
     return `${error}\nIncrease the Android data partition under Settings → Performance & Resources, then select Expand Data Partition Now.`;
   }
   if (/NO_MATCHING_ABIS/i.test(error)) {
-    return `${error}\nCheck that the Android 14 compatible image is installed, then see the ARM section of the user manual.`;
+    return `${error}\nCheck that the Android 17 compatible image is installed, then see the ARM section of the user manual.`;
   }
   if (/INSTALL_FAILED_ALREADY_EXISTS|INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match/i.test(error)) {
     return `${error}\nThe existing app has a different signature. Use an APK signed by the same developer, or uninstall the existing app first.`;
@@ -1067,6 +1067,7 @@ function fillSettings(s) {
     Number(s.engine.keepBackground) >= 0 ? Number(s.engine.keepBackground) : 1,
   );
   $('setCompat').checked = !!(s.runtime && s.runtime.compatImage);
+  $('setKernelSu').checked = !(s.runtime && s.runtime.kernelsu === false);
   $('setAutoShortcut').checked = !!s.createShortcutOnInstall;
   $('setStartMenuShortcut').checked = s.createStartMenuShortcut !== false;
   $('setShortcutDir').value = s.shortcutDir || '';
@@ -1792,13 +1793,17 @@ function bindSettings() {
       toast({ title: 'System components restored', body: 'The packages will be restored when Android restarts.', type: 'info' });
     }
   });
+  $('setKernelSu').addEventListener('change', async (e) => {
+    await save({ runtime: { kernelsu: e.target.checked } });
+    toast({ title: e.target.checked ? 'KernelSU root on' : 'KernelSU root off', body: 'Applies the next time Android starts.', type: 'info' });
+  });
   $('setCompat').addEventListener('change', async (e) => {
     const on = e.target.checked;
     await save({ runtime: { compatImage: on } });
     const env = ((state.status = await api.runtimeStatus()).env) || {};
     const ok = env.playImage && env.playImage.ok;
     $('compatInstallField').hidden = !on || !!ok;
-    if (on && !ok) toast({ title: 'ARM Compatibility Mode enabled', body: 'Download the Android 14 compatible image to continue (about 1.5 GB).', type: 'info' });
+    if (on && !ok) toast({ title: 'ARM Compatibility Mode enabled', body: 'Download the Android 17 image to continue (about 2.2 GB).', type: 'info' });
     else if (on) toast({ title: 'ARM Compatibility Mode enabled', body: 'Effective after restarting', type: 'info' });
   });
   $('setAutoShortcut').addEventListener('change', (e) => save({ createShortcutOnInstall: e.target.checked }));

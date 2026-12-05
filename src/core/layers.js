@@ -68,11 +68,13 @@ function analyze(root, { keepAvd = 'hydra.avd', aggressive = false, keepSnapshot
     }
   }
 
-  // 3) Keep only one system image: once the API 34 Play image is in place, the old API 30 image is expired
-  const play34 = path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'system.img');
-  if (exists(play34)) {
-    const legacy = path.join(root, 'system-images', 'android-30');
-    if (exists(legacy)) add(legacy, dirSize(legacy), 'Old API 30 image (contains an outdated ARM translation layer)', 'dir');
+  // 3) Keep only one system image: once the Android 17 Play image is in place, older images are expired
+  const play37 = path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'system.img');
+  if (exists(play37)) {
+    for (const old of ['android-30', 'android-34']) {
+      const legacy = path.join(root, 'system-images', old);
+      if (exists(legacy)) add(legacy, dirSize(legacy), `Old ${old} image, replaced by Android 17`, 'dir');
+    }
   }
   const stray = path.join(root, 'x86_64');
   if (exists(stray)) add(stray, dirSize(stray), 'Duplicate image directory left by a misplaced extraction', 'dir');

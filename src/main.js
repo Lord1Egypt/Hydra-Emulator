@@ -1147,6 +1147,45 @@ function buildTray() {
 
 // - - - - - Core actions - - - -
 
+/**
+ * Apps installed inside Android (Google Play, the KernelSU manager) get the same card, icon and
+ * desktop shortcut as APKs installed through Hydra. Polls only while the Android runtime is running.
+ */
+const ADOPT_EVERY_MS = 15000;
+const adoptFailed = new Map();   // package -> time of last failure, retried after 10 minutes
+let adoptRunning = false;
+
+async function adoptGuestApps() {
+  if (adoptRunning || installBusy || !installer || !runtime || !runtime.vmRunning) return;
+  adoptRunning = true;
+  try {
+    const rt = await runtime.ensure();
+    if (!rt.ok) return;
+    const known = new Set(store.getApps().map((a) => a.package));
+    const now = Date.now();
+    const fresh = (await rt.client.listPackages())
+      .filter((pkg) => !known.has(pkg) && !(adoptFailed.get(pkg) > now - 600000));
+    for (const pkg of fresh) {
+      if (installBusy) break;
+      try {
+        const { app: rec } = await installer.adopt(rt, pkg);
+        appLog(`adopted guest app ${pkg}`);
+        send('apps:changed');
+        windowctl.refreshShell().catch(() => {});
+        notify('App added', `${rec.label} was installed in Android${rec.shortcutPath ? '; desktop shortcut created' : ''}`);
+      } catch (e) {
+        adoptFailed.set(pkg, Date.now());
+        appLog(`adopt ${pkg} failed: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    appLog(`guest app scan failed: ${e.message}`);
+  } finally {
+    adoptRunning = false;
+  }
+}
+
+
 let installBusy = null;   // Installed file path: double-click APK to walk second-instance, cannot be loaded together
 let lastInstallErr = { msg: '', at: 0 };
 
@@ -2897,6 +2936,7 @@ if (!gotLock) {
     // The fixed item is also an icon for Hydra Emulator.
     setAumid(APP_AUMID);
     runtime = new Runtime(APP_ROOT);
+    setInterval(() => { adoptGuestApps(); }, ADOPT_EVERY_MS).unref?.();
     // Starts with a line of traces: the user sends the app.log to see the version and the data directory.
     appLog(`start v${app.getVersion()} data=${store.DATA_DIR} pid=${process.pid}`);
 

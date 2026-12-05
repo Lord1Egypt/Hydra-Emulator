@@ -347,6 +347,8 @@ class Runtime {
       onLog('Hardware acceleration not detected: Simulate autoback software (first opening is significantly slower without manual settings))');
     }
 
+    await this._syncKernelSu(onLog);
+
     this.vmStarting = true;
     try {
       // Probe to EmulatorEngine for start-up loop: it retrys with a new set of parameters when process exits/lethal logs
@@ -650,10 +652,53 @@ class Runtime {
     return false;
   }
 
+  /**
+   * Make the image match the KernelSU setting before a boot. A ramdisk change invalidates
+   * the Quick Boot snapshot. Failure is logged and Android boots without root.
+   */
+  async _syncKernelSu(onLog = () => {}) {
+    const want = this.settings.runtime.kernelsu !== false;
+    try {
+      const info = this.provisioner.playImageInfo();
+      if (!info.ok || info.compressed) return;
+      const rooted = require('./ksu').imageIsRooted(info.dir);
+      if (want === rooted) return;
+      if (want) {
+        const r = await this.provisioner.installKernelSu((p) => onLog(p.message));
+        this.log(`KernelSU added to the image (${r.kmi || 'already'})`);
+      } else {
+        this.provisioner.removeKernelSu();
+        this.log('KernelSU removed from the image');
+      }
+      this.emulator.invalidateSnapshot();
+      this.emulator.forceColdBootOnNextStart();
+    } catch (e) {
+      this.log(`KernelSU setup failed, booting without root: ${e.message}`);
+      onLog(`KernelSU setup failed: ${e.message}`);
+    }
+  }
+
+  /** Install the KernelSU manager app once per boot when root is on and the app is missing. */
+  async _ensureKernelSuManager(client) {
+    if (this._ksuManagerChecked || this.settings.runtime.kernelsu === false) return;
+    this._ksuManagerChecked = true;
+    const ksu = require('./ksu');
+    try {
+      if (await client.isInstalled(ksu.MANAGER_PACKAGE)) return;
+      const apk = await this.provisioner.kernelSuManagerApk();
+      await client.install(apk);
+      this.log('KernelSU manager installed');
+    } catch (e) {
+      this._ksuManagerChecked = false;
+      this.log(`KernelSU manager install failed: ${e.message}`);
+    }
+  }
+
   async prepare(client) {
     if (!this._freeformReady) {
       try { this._freeformReady = await client.ensureFreeform(); } catch (_) { /* ignore */ }
     }
+    this._ensureKernelSuManager(client).catch(() => {});
     await this._ensureSystemLocale(client);
     this.startWatchdog();
   }

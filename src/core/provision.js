@@ -11,6 +11,7 @@ const zlib = require('zlib');
 const { spawn, execFile } = require('child_process');
 const store = require('./store');
 const doctor = require('./doctor');
+const ksu = require('./ksu');
 const { download, downloadAny, downloadAnyParallel, downloadMulti, head, discardPartial } = require('./download');
 const { ZipArchive, ZipFile, resolveZipEntry } = require('./zip');
 const { Sources } = require('./sources');
@@ -35,10 +36,10 @@ const SOURCES = {
   aehdFallback: 'https://dl.google.com/android/repository/aehd-windows_v2.2.zip',
   // Boop: Known version directly used when indexes are not available
   emulatorFallback: 'https://dl.google.com/android/repository/emulator-windows_x64-16847572.zip',
-  sysimgFallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-34_r14.zip',
+  sysimgFallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-37.0_r08.zip',
   // ARM compatible mirror (Google Play version, built-in native Bridge))
   playImgIndex: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml',
-  playImgFallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-34_r14.zip',
+  playImgFallback: 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/x86_64-37.0_r08.zip',
   // Android-x86 9.0-r2 (x86_64): use only when the user has its own ISO
   iso: [
     'https://master.dl.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso?viasf=1',
@@ -83,10 +84,11 @@ function absUrl(u, base = REPO_BASE) {
  *   - The user's application of ARM, which is a national product, is bound to fail, as well as the manual cutting of mirrors (practical thresholds);
  *   - Two mirrors 0.6 ~ 3 GB each, running with a dozen GBs;
  *   - Switch mirrors to wope-data, all loaded toss.
- * Now unified to Android 14 Google Play x86_64:x86 application, ARM application, GMS can run,
+ * Now unified to Android 17 Google Play x86_64:x86 application, ARM application, GMS can run,
  * Only one read-only base layer (container sharing) is stored on the full machine, which can be downloaded once as necessary.
  */
-const PLAY_SYSIMG = { api: '34', tag: 'google_apis_playstore', abi: 'x86_64' };
+// Android 17 (API 37). `pkg` is the SDK package revision name; the local folder stays android-37.
+const PLAY_SYSIMG = { api: '37', pkg: '37.0', tag: 'google_apis_playstore', abi: 'x86_64' };
 const DEFAULT_SYSIMG = PLAY_SYSIMG;
 
 const MIN_SIZE = {
@@ -755,7 +757,7 @@ class Provisioner {
     const cached = store.getSettings().runtime.sysimgUrl;
     if (cached && cached.trim()) return absUrl(cached, baseOf(SOURCES.sysImgIndexes[0]));
     if (this._cache.sysimgUrl) return this._cache.sysimgUrl;
-    const want = `system-images;android-${DEFAULT_SYSIMG.api};${DEFAULT_SYSIMG.tag};${DEFAULT_SYSIMG.abi}`;
+    const want = `system-images;android-${DEFAULT_SYSIMG.pkg};${DEFAULT_SYSIMG.tag};${DEFAULT_SYSIMG.abi}`;
     for (const idx of [SOURCES.playImgIndex, ...SOURCES.sysImgIndexes]) {
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -1115,7 +1117,7 @@ class Provisioner {
     return '';
   }
 
-  /** Download only one general base mirror (Android 14 Play x86_64), no longer available "general/compatible" */
+  /** Download the single base image (Android 17 Google Play x86_64) */
   async installSystemImage(onProgress = () => {}) {
     if (this.playImageInfo().ok) return this.playImageInfo();
     return this.installPlayImage(onProgress);
@@ -1156,7 +1158,7 @@ class Provisioner {
     if (this._cache.playUrl) return this._cache.playUrl;
     try {
       const xml = await this._fetchText(SOURCES.playImgIndex);
-      const want = `system-images;android-${PLAY_SYSIMG.api};${PLAY_SYSIMG.tag};${PLAY_SYSIMG.abi}`;
+      const want = `system-images;android-${PLAY_SYSIMG.pkg};${PLAY_SYSIMG.tag};${PLAY_SYSIMG.abi}`;
       const block = new RegExp(`<remotePackage path="${want}"[\\s\\S]*?</remotePackage>`).exec(xml);
       if (block) {
         const base = baseOf(SOURCES.playImgIndex);
@@ -1178,13 +1180,13 @@ class Provisioner {
     await this.guardDisk('playimg', p.sysImgRoot);
     const url = await this.resolvePlayUrl();
     const zip = path.join(p.tmp, 'play-sysimg.zip');
-    onProgress({ stage: 'download', message: 'Download ARM compatible mirrors (Android 14, approximately 1.5 GB))…', percent: 1 });
+    onProgress({ stage: 'download', message: 'Downloading Android 17 with Google Play (about 2.2 GB)…', percent: 1 });
     await downloadAnyParallel(this._downloadUrls(url), zip, {
       connections: 8,
       minChunk: 4 * 1024 * 1024,
       onProgress: (pr) => onProgress({
         stage: 'download',
-        message: `Download compatible mirrors ${(pr.got / 1048576).toFixed(0)}MB / ${(pr.total / 1048576).toFixed(0)}MB`
+        message: `Downloading Android 17 ${(pr.got / 1048576).toFixed(0)}MB / ${(pr.total / 1048576).toFixed(0)}MB`
           + (pr.speed ? `(${(pr.speed / 1048576).toFixed(1)} MB/s)` : ''),
         percent: Math.round(pr.percent * 0.8),
         canResume: true,
@@ -1194,25 +1196,78 @@ class Provisioner {
 
     const dest = path.join(p.sysImgRoot, `android-${PLAY_SYSIMG.api}`, PLAY_SYSIMG.tag);
     fs.mkdirSync(dest, { recursive: true });
-    onProgress({ stage: 'extract', message: 'Discharge compatible mirror (3GB, more than 10 seconds))…', percent: 82 });
+    onProgress({ stage: 'extract', message: 'Extracting Android 17 (about 4 GB)…', percent: 82 });
     await this.extractZip(zip, dest, {
       onEntry: (_n, i, total) => onProgress({
         stage: 'extract',
-        message: `Uncompress compatible image ${i}/${total}`,
+        message: `Extracting Android 17 ${i}/${total}`,
         percent: 82 + Math.round((i / Math.max(1, total)) * 15),
       }),
     });
     fs.rmSync(zip, { force: true });
 
     const info = this.playImageInfo();
-    if (!info.ok) throw new Error('Compatible mirror depressure failed to verify');
+    if (!info.ok) throw new Error('Android 17 image failed verification after extraction');
+    if (store.getSettings().runtime.kernelsu !== false) await this.installKernelSu(onProgress);
     // Old version (API 30) compatible mirrors are no longer in use, successfully installed and cleaned up
-    for (const old of ['android-30']) {
+    for (const old of ['android-30', 'android-34']) {
       const legacy = path.join(p.sysImgRoot, old, 'google_apis_playstore');
       if (fs.existsSync(legacy)) fs.rmSync(legacy, { recursive: true, force: true });
     }
     onProgress({ stage: 'done', message: 'ARM compatible mirror ready, effective when restarted', percent: 100 });
     return info;
+  }
+
+  /** Where verified KernelSU release files are kept (writable runtime area). */
+  kernelSuDir() {
+    return path.join(path.dirname(this.paths().imagesDir), 'kernelsu');
+  }
+
+  /** Download one pinned KernelSU asset unless a verified copy is already present; returns its path. */
+  async _kernelSuFile(asset, onProgress) {
+    const dest = path.join(this.kernelSuDir(), asset.name);
+    if (fs.existsSync(dest) && ksu.sha256(fs.readFileSync(dest)) === asset.sha256) return dest;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    onProgress({ stage: 'download', message: `Downloading KernelSU (${asset.name})…` });
+    await downloadAny(this._downloadUrls(ksu.KSU_BASE + asset.name), dest);
+    const got = ksu.sha256(fs.readFileSync(dest));
+    if (got !== asset.sha256) {
+      fs.rmSync(dest, { force: true });
+      throw new Error(`KernelSU file ${asset.name} failed its SHA-256 check`);
+    }
+    return dest;
+  }
+
+  /** Path of the verified KernelSU manager APK (downloaded if needed). */
+  async kernelSuManagerApk(onProgress = () => {}) {
+    return this._kernelSuFile(ksu.KSU_FILES.manager, onProgress);
+  }
+
+  /**
+   * Root the Android 17 image with KernelSU (LKM): patch ramdisk.img, keep ramdisk.img.stock.
+   * Idempotent; returns { ok, kmi } or throws with the reason.
+   */
+  async installKernelSu(onProgress = () => {}) {
+    const info = this.playImageInfo();
+    if (!info.ok || info.compressed) throw new Error('Android 17 image is not installed yet');
+    if (ksu.imageIsRooted(info.dir)) return { ok: true, already: true };
+    const kmi = ksu.kernelKmi(fs.readFileSync(path.join(info.dir, 'kernel-ranchu')));
+    const mod = ksu.KMI_MODULES[kmi];
+    if (!mod) throw new Error(`KernelSU has no module for this kernel (${kmi || 'unknown'})`);
+    const files = {
+      ksuinit: await this._kernelSuFile(ksu.KSU_FILES.ksuinit, onProgress),
+      modules: { [kmi]: await this._kernelSuFile(mod, onProgress) },
+    };
+    await this.kernelSuManagerApk(onProgress);
+    onProgress({ stage: 'extract', message: 'Adding KernelSU root to Android 17…' });
+    const r = ksu.patchImage(info.dir, files);
+    return { ok: true, kmi: r.kmi };
+  }
+
+  /** Remove KernelSU from the image (stock ramdisk back). */
+  removeKernelSu() {
+    const info = this.playImageInfo();
+    if (info.ok && !info.compressed) ksu.unpatchImage(info.dir);
   }
 
   /** Download AEHD drivers (small files); installation requires administrator privileges and gives direction to the process */

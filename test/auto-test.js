@@ -165,9 +165,9 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
       const b = Buffer.alloc(size || 16, 65);
       fs.writeFileSync(p, b);
     };
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'system.img'), 1024);
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'kernel-ranchu'), 16);
-    mk(path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64', 'NOTICE.txt'), 2048);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'system.img'), 1024);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'kernel-ranchu'), 16);
+    mk(path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64', 'NOTICE.txt'), 2048);
     mk(path.join(root, 'system-images', 'android-30', 'default', 'x86_64', 'system.img'), 512);
     mk(path.join(root, 'emulator', 'qemu', 'windows-x86_64', 'qemu-system-aarch64.exe'), 128);
     mk(path.join(root, 'emulator', 'qemu', 'windows-x86_64', 'qemu-system-x86_64.exe'), 128);
@@ -2060,7 +2060,7 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
       const { Provisioner } = require('../src/core/provision');
       // Simulate complete version install package / Shop MSIX: Only .xxz, no system. img to be rolled out
       const root = path.join(tmp, 'rt');
-      const dir = path.join(root, 'system-images', 'android-34', 'google_apis_playstore', 'x86_64');
+      const dir = path.join(root, 'system-images', 'android-37', 'google_apis_playstore', 'x86_64');
       sparse(path.join(dir, 'system.img.xz'), 320 * 1024 * 1024);
       fs2.writeFileSync(path.join(dir, 'kernel-ranchu'), 'x');
       store.saveSettings({ runtime: { dir: root } });

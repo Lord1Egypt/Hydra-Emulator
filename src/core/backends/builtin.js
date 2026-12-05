@@ -24,7 +24,7 @@ class BuiltinBackend extends Backend {
   static get label() { return 'QEMU (Android Emulator+QEMU))'; }
 
   static get summary() {
-    return 'Zero third-party dependence: hydra downloads and manages Android 14 mirrors, ARM applications the mirror self-carried translation layer.'
+    return 'Zero third-party dependence: Hydra downloads and manages the Android 17 Google Play image (KernelSU root optional); ARM apps run through the translation layer in the image. '
       + 'Start about 25 seconds for the first time, and then clickboard.';
   }
 

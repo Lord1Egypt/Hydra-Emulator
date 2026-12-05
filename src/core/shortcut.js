@@ -129,8 +129,8 @@ async function iconToIco(raw, { decode, onFallback } = {}) {
     fail('no-decoder');
   }
   try {
-    const { drawAppIcon } = require('./png');
-    const ico = pngBytesToIco(drawAppIcon(256));
+    const logo = path.join(__dirname, '..', 'ui', 'assets', 'logo-256.png');
+    const ico = pngBytesToIco(fs.existsSync(logo) ? fs.readFileSync(logo) : require('./png').drawAppIcon(256));
     if (ico) { fail('placeholder'); return ico; }
   } catch (_) { /* ignore */ }
   return null;
