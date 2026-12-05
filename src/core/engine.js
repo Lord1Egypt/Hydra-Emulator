@@ -14,7 +14,8 @@ const path = require('path');
 const os = require('os');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
-const { Provisioner } = require('./provision');
+const provision = require('./provision');
+const { Provisioner } = provision;
 const { EmulatorEngine, AVD_NAME } = require('./emulator');
 const doctor = require('./doctor');
 const container = require('./container');
@@ -1241,8 +1242,8 @@ class Runtime {
         ok: false,
         needsSetup: env.emulator.ok ? 'sysimg' : 'provision',
         error: env.emulator.ok
-          ? 'The system image: "Down-down-system image" is fine.'
-          : 'Component not yet deployed at operational time',
+          ? `The ${provision.ANDROID_IMAGES[provision.androidVersion()].label} image is not downloaded yet (about ${provision.ANDROID_IMAGES[provision.androidVersion()].approx}).`
+          : 'The Android engine is not downloaded yet.',
         env,
       };
     }

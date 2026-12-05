@@ -743,6 +743,7 @@ async function autoDeploy({ force = false } = {}) {
     succeeded = !!(after.adb.ok && after.emulator.ok && after.sysimg.ok);
     return { ok: succeeded };
   } catch (e) {
+    appLog(`AutoDeploy failed: ${e && (e.stack || e.message)}`);
     return { ok: false, error: e.message };
   } finally {
     // Only "real failure" cools down; successful deployment clears old failures.
@@ -1531,6 +1532,14 @@ async function launchOne(pkg) {
     // The next dot will be used to follow the same path that hides ebed.
     if (winAgent) armAgent(winAgent).catch(() => {});
     showWindow();
+    if (e && e.needsSetup && e.needsSetup !== 'disk') {
+      // Missing download, not a failure: show Setup and start (or keep) the download.
+      send('ui:navigate', 'setup');
+      const busy = deploying;
+      if (!busy) autoDeploy({ force: true }).catch(() => {});
+      const message = `${e.message} ${busy ? 'It is downloading now; the app opens once it is ready.' : 'Downloading it now; open the app again when it finishes.'}`;
+      return { ok: false, error: message, needsSetup: e.needsSetup };
+    }
     send('toast', { type: 'error', message: `Startup failed: ${e.message}` });
     return { ok: false, error: e.message };
   }

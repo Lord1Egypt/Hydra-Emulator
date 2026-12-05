@@ -592,6 +592,9 @@ async function launchApp(pkg) {
     setTimeout(t.dismiss, 1600);
     setTimeout(() => api.winHide(), 900);
     setTimeout(refreshApps, 1200);
+  } else if (r.needsSetup) {
+    t.update({ title: 'Android is not ready yet', body: r.error, type: 'info', spinner: false });
+    setTimeout(t.dismiss, 9000);
   } else {
     t.update({ title: 'Startup failed', body: r.error, type: 'error' });
     setTimeout(t.dismiss, 6000);
